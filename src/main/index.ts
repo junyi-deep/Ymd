@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile, rename, open, lstat, realpath, sta
 import { renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { attachmentFolderName, defaultPreferences, documentFontSizes, interfaceFontSizes, journalCleanupChoices, documentHistoryLimit, mapExportExtensions, markdownImageExtension, markdownImageExtensions, paneWidths, recentFilesLimit, searchEngines, windowMaterialFor, windowShadowPresets } from '../shared/contracts'
+import { attachmentFolderName, defaultPreferences, documentFontSizes, interfaceFontSizes, journalCleanupRange, documentHistoryLimit, mapExportExtensions, markdownImageExtension, markdownImageExtensions, paneWidths, recentFilesLimit, searchEngines, windowMaterialFor, windowShadowPresets } from '../shared/contracts'
 import type { Command, ContextMenuItem, Desktop, DocumentFile, Entry, FileKind, MapExportKind, MapShotRect, MarkdownImageUpload, Preferences, StorageDirectory, TreeChange, TreeMutation } from '../shared/contracts'
 import { Journals, journalDate } from './journals'
 import { initializeStorage, migrateStickers } from './storage'
@@ -69,14 +69,16 @@ const macVibrancy = 'hud'
 let preferenceWrite: Promise<unknown> = Promise.resolve()
 let appBindings = shortcutsFor('app', preferences.shortcuts, process.platform)
 
-function normalizePreferences(value: (Partial<Preferences> & { solidBackground?: boolean }) | null): Preferences {
+function normalizePreferences(value: (Omit<Partial<Preferences>, 'journalCleanup'> & { solidBackground?: boolean; journalCleanup?: boolean | string }) | null): Preferences {
   const transparency = value?.windowTransparency
   const width = (raw: unknown, { min, max }: { min: number; max: number }) =>
     typeof raw === 'number' && Number.isFinite(raw) ? Math.min(max, Math.max(min, Math.round(raw))) : undefined
   const directory = (raw: unknown) => typeof raw === 'string' && path.isAbsolute(raw) ? raw : undefined
   const map = value?.mapDefaults
   return {
-    journalCleanup: journalCleanupChoices.find(([key]) => key === value?.journalCleanup)?.[0] ?? 'off',
+    journalCleanup: value?.journalCleanup !== false && value?.journalCleanup !== 'off',
+    journalCleanupDays: width(value?.journalCleanupDays, journalCleanupRange) ??
+      width(typeof value?.journalCleanup === 'string' ? Number(value.journalCleanup) : undefined, journalCleanupRange) ?? defaultPreferences.journalCleanupDays,
     theme: value?.theme === 'dark' || value?.theme === 'light' ? value.theme : 'system',
     size: value?.size === 'small' || value?.size === 'large' || value?.size === 'custom' ? value.size : 'normal',
     interfaceFontSize: width(value?.interfaceFontSize, interfaceFontSizes) ?? defaultPreferences.interfaceFontSize,
@@ -120,6 +122,8 @@ function normalizePreferences(value: (Partial<Preferences> & { solidBackground?:
     },
     sidebarWidth: width(value?.sidebarWidth, paneWidths.sidebar),
     markdownPageWidth: value?.markdownPageWidth === 'narrow' || value?.markdownPageWidth === 'wide' ? value.markdownPageWidth : 'normal',
+    gitDiffFull: value?.gitDiffFull === true,
+    gitDiffDetail: value?.gitDiffDetail === 'line' || value?.gitDiffDetail === 'character' ? value.gitDiffDetail : 'word',
     outlinePageWidth: value?.outlinePageWidth === 'narrow' || value?.outlinePageWidth === 'wide' ? value.outlinePageWidth : 'normal',
     outlineRemainderVisible: value?.outlineRemainderVisible !== false,
     mapRemainderVisible: value?.mapRemainderVisible !== false,
@@ -576,8 +580,8 @@ if (primary) void app.whenReady().then(async () => {
   const journalSnapshot = async () => ({ root: journalRoot, today, days: await journals.list() })
   const isProtectedJournal = (file: string) => recovery.hasDraft(file) ||
     [...editors.values()].some(editor => editor.documents.has(file) || editor.draftRevisions.has(file))
-  async function cleanJournals(cutoff: string) {
-    const result = await journals.clean(cutoff, isProtectedJournal, file => shell.trashItem(file))
+  async function cleanJournals(cutoff: string, earliest?: string) {
+    const result = await journals.clean(cutoff, isProtectedJournal, file => shell.trashItem(file), earliest)
     if (result.removed.length) {
       const removed = new Set(result.removed)
       const updates = await Promise.allSettled([updateDocumentHistory(entries => entries.filter(entry => !removed.has(entry.path))),
@@ -592,9 +596,9 @@ if (primary) void app.whenReady().then(async () => {
       const date = journalDate(now)
       if (!force && date === today) return
       await journals.ensureToday(date)
-      if (preferences.journalCleanup !== 'off') {
-        now.setDate(now.getDate() - Number(preferences.journalCleanup) + 1)
-        await cleanJournals(journalDate(now))
+      if (preferences.journalCleanup) {
+        now.setDate(now.getDate() - preferences.journalCleanupDays)
+        await cleanJournals(date, journalDate(now))
       }
       today = date
       broadcast('ymd:journalsChanged', await journalSnapshot())
@@ -852,6 +856,10 @@ if (primary) void app.whenReady().then(async () => {
     await storePreferences(current => ({ ...current, expandedFolders: expanded
       ? [...new Set([...current.expandedFolders, authorized])].slice(-3000)
       : current.expandedFolders.filter(item => item !== authorized) }))
+    broadcast('ymd:preferences', preferences)
+  })
+  handle('collapseAllFolders', async () => {
+    await storePreferences(current => ({ ...current, expandedFolders: [] }))
     broadcast('ymd:preferences', preferences)
   })
   handle('recordDocumentOpen', (file: string) => updateDocumentHistory(async entries => {
@@ -1348,7 +1356,7 @@ if (primary) void app.whenReady().then(async () => {
       changedAttachmentTree = current.showAttachmentDirectories !== next.showAttachmentDirectories ||
         current.attachmentFolder !== next.attachmentFolder
       if (next.attachmentMode === 'fixed' && !next.attachmentDirectory) next.attachmentMode = 'relative'
-      changedJournalCleanup = current.journalCleanup !== next.journalCleanup
+      changedJournalCleanup = current.journalCleanup !== next.journalCleanup || current.journalCleanupDays !== next.journalCleanupDays
       changedShortcuts = JSON.stringify(current.shortcuts) !== JSON.stringify(next.shortcuts)
       changedBackground = current.theme !== next.theme ||
         windowMaterial(current) !== windowMaterial(next) ||

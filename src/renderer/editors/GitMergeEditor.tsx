@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { getChunks, MergeView, type Change, type Chunk } from '@codemirror/merge'
 import { ChangeSet, Compartment, EditorState, StateEffect, StateField, type Range, type Text } from '@codemirror/state'
 import { Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
-import { inlineChanges, lineChanges, type DiffDetail } from './gitDiffChanges'
+import { inlineChanges, lineChanges } from './gitDiffChanges'
+import type { DiffDetail } from '../../shared/contracts'
 
 export type ApplyGitChunk = (expected: Text, changes: ChangeSet) => boolean
 export interface GitDiffNavigation { index: number; count: number }

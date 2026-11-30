@@ -16,7 +16,7 @@ import type { OutlineCode } from './outlineCode'
 const external = Annotation.define<boolean>()
 
 export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, request, start, stop, change, rememberCaret, clearRequest,
-  changeOpening, insertAbove, remove }: {
+  remove }: {
   fence: OutlineCode; raw: string; editing: boolean; options: CodeBlockPreferences; request?: OutlineCaret
   toggleDisplay: (option: CodeDisplayOption) => void
   start: (offset: number) => void
@@ -24,8 +24,6 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
   change: (text: string, previous: number, previousEnd: number, next: number, coalesce: boolean) => void
   rememberCaret: (start: number, end: number) => void
   clearRequest: () => void
-  changeOpening: (text: string, caret: number) => void
-  insertAbove: (text: string) => void
   remove: () => void
 }) {
   const [source, setSource] = useState(false)
@@ -34,7 +32,6 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
   const preview = useRef<HTMLElement>(null)
   const diagramHost = useRef<HTMLElement>(null)
   const host = useRef<HTMLDivElement>(null)
-  const openingInput = useRef<HTMLInputElement>(null)
   const editor = useRef<EditorView | null>(null)
   const langExtension = useRef(new Compartment())
   const displayExtension = useRef(new Compartment())
@@ -110,24 +107,18 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
   useLayoutEffect(() => {
     const view = editor.current
     if (!view) return
-    const selectOpening = request && request.start < fence.offset && openingInput.current
-    const selection = request && !selectOpening ? {
+    const selection = request ? {
       anchor: Math.min(fence.code.length, Math.max(0, request.start - fence.offset)),
       head: Math.min(fence.code.length, Math.max(0, request.end - fence.offset)),
     } : undefined
     const changes = view.state.doc.toString() !== fence.code ? { from: 0, to: view.state.doc.length, insert: fence.code } : undefined
     if (selection || changes) view.dispatch({ changes, selection, annotations: external.of(true) })
-    if (selectOpening && request) {
-      selectOpening.focus()
-      selectOpening.setSelectionRange(request.start, Math.min(request.end, fence.opening.length))
-      current.current.rememberCaret(selectOpening.selectionStart ?? 0, selectOpening.selectionEnd ?? 0)
-      clearRequest()
-    } else if (selection) {
+    if (selection) {
       current.current.rememberCaret(fence.offset + selection.anchor, fence.offset + selection.head)
       view.focus()
       clearRequest()
     }
-  }, [fence.code, fence.offset, fence.opening, live, request])
+  }, [fence.code, fence.offset, live, request])
 
   useEffect(() => {
     const view = editor.current
@@ -164,7 +155,7 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
         </button>
       })}
       {!live && !source && <button type="button" className="icon-button" aria-label="编辑代码块" title="编辑代码块"
-        onClick={() => start(fence.code ? fence.offset + fence.code.length : fence.opening.length)}><Pencil size={15} /></button>}
+        onClick={() => start(fence.offset + fence.code.length)}><Pencil size={15} /></button>}
       <button type="button" className="icon-button" aria-label={source ? '返回代码卡片' : '查看源码'}
         title={source ? '返回代码卡片' : '查看源码'} aria-pressed={source} onClick={() => setSource(!source)}><Code2 size={15} /></button>
       <button type="button" className="icon-button" aria-label={copied ? '已复制代码' : '复制代码'} title="复制代码"
@@ -181,26 +172,6 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
             stop()
           }
         }}>
-          <input className="outline-code-fence" ref={openingInput} aria-label="代码块起始围栏" spellCheck={false} value={fence.opening}
-            onSelect={event => rememberCaret(event.currentTarget.selectionStart ?? 0, event.currentTarget.selectionEnd ?? 0)}
-            onChange={event => {
-              const { value, selectionStart } = event.currentTarget
-              const at = selectionStart ?? value.length
-              const added = value.length - fence.opening.length
-              if (added > 0 && at === fence.markerStart + added &&
-                  value.slice(0, fence.markerStart) === fence.opening.slice(0, fence.markerStart) &&
-                  value.slice(at) === fence.opening.slice(fence.markerStart)) insertAbove(value.slice(fence.markerStart, at))
-              else changeOpening(fence.withOpening(value), at)
-            }}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
-              if (event.key !== 'Enter' && event.key !== 'ArrowDown') return
-              event.preventDefault()
-              event.stopPropagation()
-              if (event.key === 'Enter' && event.currentTarget.selectionStart === fence.markerStart &&
-                  event.currentTarget.selectionEnd === fence.markerStart) insertAbove('')
-              else start(fence.offset)
-            }} />
           <div ref={host} />
         </div>
       : diagram ? <div className="md-code-body"><figure ref={diagramHost} /></div>

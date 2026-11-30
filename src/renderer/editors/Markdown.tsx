@@ -21,7 +21,7 @@ import { closeSearchPanel, openSearchPanel, search, searchKeymap } from '@codemi
 import { ChangeSet, Compartment, EditorState, Prec, StateEffect, type EditorSelection, type Range } from '@codemirror/state'
 import { Decoration, EditorView, highlightSpecialChars, keymap, panels, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { classHighlighter } from '@lezer/highlight'
-import { markdownPageWidths, type CodeBlockPreferences, type ContextMenuItem, type GitBranchInfo, type MarkdownOutlinePreferences, type MarkdownPageWidth, type SearchEngine } from '../../shared/contracts'
+import { markdownPageWidths, type CodeBlockPreferences, type ContextMenuItem, type GitBranchInfo, type MarkdownOutlinePreferences, type MarkdownPageWidth, type Preferences, type SearchEngine } from '../../shared/contracts'
 import type { DocumentViewPosition } from './viewPosition'
 import { colorOpening, highlightOpening, numberOpening } from './outlineTextStyle'
 import type { ShortcutOverrides } from '../../shared/shortcuts'
@@ -263,6 +263,8 @@ const outlineNumberings = [
 ] as const
 
 interface Props {
+  gitDiff: Pick<Preferences, 'gitDiffFull' | 'gitDiffDetail'>
+  updateGitDiff: (patch: Partial<Props['gitDiff']>) => void
   position: DocumentViewPosition
   text: string
   name: string
@@ -303,7 +305,7 @@ interface Props {
   report: (error: unknown) => void
 }
 
-export function MarkdownEditor({ text, name, path, modified, platform, remoteImages, searchEngine, keyOverrides, outline, filenameTitle, saveStatus, updateOutline, width, codeBlocks, setWidth, registerFlush, onChange, find, findHost, jump, reveal, saveCopy, duplicate, move, trash, shortcuts, exportPdf, printDocument, pinned, starred, togglePin, toggleStar, followLink, report, position, fontSize, reload, conflict }: Props) {
+export function MarkdownEditor({ text, name, path, modified, platform, remoteImages, searchEngine, keyOverrides, outline, filenameTitle, saveStatus, updateOutline, width, codeBlocks, setWidth, registerFlush, onChange, find, findHost, jump, reveal, saveCopy, duplicate, move, trash, shortcuts, exportPdf, printDocument, pinned, starred, togglePin, toggleStar, followLink, report, position, fontSize, reload, conflict, gitDiff, updateGitDiff }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [titleHost] = useState(() => markdownBlockFrame())
   const titleMode = useRef(new Compartment())
@@ -811,7 +813,8 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
       </div>
     </div>
     {showGitDiff && <Suspense fallback={<div className="startup">正在加载 Git 差异…</div>}>
-      <GitDiff path={path} text={text} branch={gitBranch}
+      <GitDiff path={path} text={text} branch={gitBranch} full={gitDiff.gitDiffFull} detail={gitDiff.gitDiffDetail}
+        setFull={gitDiffFull => updateGitDiff({ gitDiffFull })} setDetail={gitDiffDetail => updateGitDiff({ gitDiffDetail })}
         apply={reading || conflict ? undefined : applyGitChunk} close={closeGitDiff} />
     </Suspense>}
     <footer className="document-status">

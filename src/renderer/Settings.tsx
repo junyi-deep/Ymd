@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { ArrowLeft, HardDrive, Info, Keyboard, Palette, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
-import { attachmentFolderName, documentFontSizes, interfaceFontSizes, journalCleanupChoices, windowShadowColors, windowShadowPresets, markdownPageWidths, recentFilesLimit, searchEngines, type StorageDirectory, type Entry, type Preferences, type SearchEngine, type UpdateProxy, type UpdateProxyInput, type VersionStatus } from '../shared/contracts'
+import { attachmentFolderName, documentFontSizes, interfaceFontSizes, journalCleanupRange, windowShadowColors, windowShadowPresets, markdownPageWidths, recentFilesLimit, searchEngines, type StorageDirectory, type Entry, type Preferences, type SearchEngine, type UpdateProxy, type UpdateProxyInput, type VersionStatus } from '../shared/contracts'
 import { UpdateProxySettings } from './UpdateProxySettings'
 import { FontPicker } from './FontPicker'
 import { ShortcutSettings } from './ShortcutSettings'
@@ -219,14 +219,22 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
             {platform === 'win32' && <Row label="Markdown 默认打开应用" detail="在 Windows 默认应用设置中，为 .md 文件选择 Ymd。">
               <button type="button" className="tool-button" onClick={onOpenMarkdownDefaults}>打开系统设置</button>
             </Row>}
-            <Row label="自动清理空小记" detail="仅清理保留期以外的空小记，并移到系统回收站。">
-              <select aria-label="自动清理空小记" value={preferences.journalCleanup} onChange={event => {
-                const choice = journalCleanupChoices.find(([key]) => key === event.target.value)
-                if (choice) onChange({ journalCleanup: choice[0] })
-              }}>
-                {journalCleanupChoices.map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-              </select>
+            <Row label="自动清理空小记" detail="将最近几天的空小记移到系统回收站，保留今天和草稿。">
+              <button className="switch" role="switch" aria-label="自动清理空小记" aria-checked={preferences.journalCleanup}
+                onClick={() => onChange({ journalCleanup: !preferences.journalCleanup })} />
             </Row>
+            {preferences.journalCleanup && <Row label="空小记清理天数" detail="从昨天往前计算，范围 1–365 天。">
+              <input key={preferences.journalCleanupDays} type="number" className="setting-count" aria-label="空小记清理天数"
+                {...journalCleanupRange} defaultValue={preferences.journalCleanupDays} onKeyDown={event => {
+                  if (event.key === 'Enter') event.currentTarget.blur()
+                }} onBlur={event => {
+                  const input = event.currentTarget
+                  const count = input.valueAsNumber
+                  const days = Number.isFinite(count) ? Math.min(journalCleanupRange.max, Math.max(journalCleanupRange.min, Math.round(count))) : preferences.journalCleanupDays
+                  input.value = String(days)
+                  if (days !== preferences.journalCleanupDays) onChange({ journalCleanupDays: days })
+                }} />
+            </Row>}
             <Row label="自动保存" detail="停止编辑后自动保存在本机。磁盘版本冲突时保留草稿。">
               <button className="switch" role="switch" aria-label="自动保存" aria-checked={preferences.autoSave}
                 onClick={() => onChange({ autoSave: !preferences.autoSave })} />

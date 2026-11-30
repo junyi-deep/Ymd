@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { AppWindow, ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FilePlus2, FileText, FolderInput, Home, ListChecks, ListTree, Network, PanelLeft, LocateFixed, Minus, Pencil, Pin, Plus, Save, Search, Settings2, Shapes, Square, Star, Trash2, X } from 'lucide-react'
+import { AppWindow, ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FilePlus2, FileText, FolderInput, Folders, Home, ListChecks, ListTree, Network, PanelLeft, LocateFixed, Minus, Pencil, Pin, Plus, Save, Search, Settings2, Shapes, Square, Star, Trash2, X } from 'lucide-react'
 import { defaultPreferences, defaultUpdateProxy, documentFontSizes, windowBlurTint, windowMaterialFor, type Command, type DocumentFile, type EditorMode, type Entry, type FileKind, type JournalDay, type JournalList, type Preferences, type RecoveryEntry, type Scope, type SearchHit, type TreeChange, type TreeMutation, type UpdateProxyInput, type VersionStatus } from '../shared/contracts'
 import { documentLinkPath } from './documentLinks'
 import { documentModePaths, moveDocumentMode } from './documentModes'
@@ -957,6 +957,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
         : active.mode === 'markdown'
           ? <MarkdownEditor key={active.path} reload={active.reload} text={active.text} name={active.name} path={active.path} modified={active.modified} platform={platform} remoteImages={preferences.remoteImages} keyOverrides={preferences.shortcuts} position={position!}
             fontSize={preferences.documentFontSize} conflict={active.conflict}
+            gitDiff={preferences} updateGitDiff={updatePreferences}
             outline={preferences.markdownOutline} filenameTitle={filenameTitle} saveStatus={saveStatus}
             width={preferences.markdownPageWidth} codeBlocks={preferences.codeBlocks} setWidth={markdownPageWidth => updatePreferences({ markdownPageWidth })}
             updateOutline={patch => updatePreferences({ markdownOutline: { ...lastPreferences.current.markdownOutline, ...patch } })}
@@ -1140,7 +1141,10 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
           {release?.update && <button className="tree-row" onClick={() => { setSettingsPage('应用更新'); setSettings(true) }}>
             <CircleAlert size={16} /><span>可更新至 {release.update.version}</span>
           </button>}
-          <button className="tree-row sidebar-footer" onClick={() => commandRef.current('preferences')}><Settings2 size={18} /><span>设置</span></button>
+          <div className="sidebar-footer sidebar-footer-actions">
+            <button className="tree-row" onClick={() => commandRef.current('preferences')}><Settings2 size={18} /><span>设置</span></button>
+            <IconButton label="收起所有文件夹" disabled={!expandedFolders.size} click={() => run(() => window.desktop.collapseAllFolders())}><Folders size={17} /></IconButton>
+          </div>
           <PaneResize pane="sidebar" side="left" apply={sidebarWidth => updatePreferences({ sidebarWidth })} />
         </aside>}
         <main className="workspace">

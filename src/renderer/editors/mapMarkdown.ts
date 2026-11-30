@@ -1,19 +1,23 @@
 import type { MapNode } from 'simple-mind-map'
 import { sanitizeMarkdownHtml } from './markdownHtml'
 import { marked } from 'marked'
+import { compactMarkdownLinks } from './markdownLinks'
 
 const installed = new WeakSet<MapNode>()
-const syntax = /[*_~`<\[&\\]|^ {0,3}#{1,6} /m
+const syntax = /[*_~`<\[&\\]|^ {0,3}#{1,6} |https?:\/\/|\bwww\./m
 const heading = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
+const fence = /^ {0,3}(?:`{3,}|~{3,})/m
 
 function topicHtml(source: string) {
-  const html = source.split('\n').map(line => {
+  const block = fence.test(source)
+  const html = block ? marked.parse(source, { gfm: true, breaks: true, async: false }) : source.split('\n').map(line => {
     const title = heading.exec(line)
     const content = marked.parseInline(title?.[1] ?? line, { gfm: true, async: false })
     return title ? '<strong>' + content + '</strong>' : content
   }).join('<br>')
   const rendered = document.createElement('template')
-  rendered.innerHTML = sanitizeMarkdownHtml(html, true)
+  rendered.innerHTML = sanitizeMarkdownHtml(html, !block)
+  compactMarkdownLinks(rendered.content)
   for (const link of rendered.content.querySelectorAll('a')) link.removeAttribute('href')
   return rendered.innerHTML
 }

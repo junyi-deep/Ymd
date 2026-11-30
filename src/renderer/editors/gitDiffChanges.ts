@@ -1,7 +1,7 @@
 import { Change, diff } from '@codemirror/merge'
 import { diffArrays, diffLines } from 'diff'
+import type { DiffDetail } from '../../shared/contracts'
 
-export type DiffDetail = 'line' | 'word' | 'character'
 export const diffDetails = { line: '按行', word: '按词', character: '按字符' } as const
 
 type DiffPart = { value: string; added?: boolean; removed?: boolean }

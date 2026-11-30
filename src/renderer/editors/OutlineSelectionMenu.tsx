@@ -30,7 +30,7 @@ export function OutlineSelectionMenu({ point, close, apply, copy, blockActions }
   point: { x: number; y: number }
   close: () => void
   apply: (style: OutlineStyle) => void
-  copy: () => void
+  copy: (format: 'plain' | 'markdown') => void
   blockActions?: MenuItem[]
 }) {
   return <MarkdownMenu point={point} formatting close={close} items={[
@@ -83,7 +83,10 @@ export function OutlineSelectionMenu({ point, close, apply, copy, blockActions }
       }),
     })) },
     { label: '行内代码', icon: <Code2 size={17} />, run: () => apply((text, start, end) => formatSelection(text, start, end, '`')) },
-    { label: '复制', icon: <Copy size={17} />, run: copy },
+    { label: '复制', icon: <Copy size={17} />, children: [
+      { label: '复制为纯文本', run: () => copy('plain') },
+      { label: '复制为 Markdown', run: () => copy('markdown') },
+    ] },
     ...(blockActions ? [{ label: '块操作', separator: true, children: blockActions }] : []),
   ]} />
 }

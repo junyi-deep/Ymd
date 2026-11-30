@@ -68,6 +68,7 @@ export function renderedSelection(source: string, preview: HTMLElement) {
   if (preview.contains(nativeRange.endContainer)) range.setEnd(nativeRange.endContainer, nativeRange.endOffset)
   const selected = range.toString()
   if (!selected.trim()) return
+  if (selected === preview.textContent) return [0, source.length] as const
   const prefix = range.cloneRange()
   prefix.selectNodeContents(preview)
   prefix.setEnd(range.startContainer, range.startOffset)
@@ -77,5 +78,4 @@ export function renderedSelection(source: string, preview: HTMLElement) {
   let start = source.indexOf(selected)
   while (start >= 0 && occurrence-- > 0) start = source.indexOf(selected, start + selected.length)
   if (start >= 0) return [start, start + selected.length] as const
-  if (selected === preview.textContent) return [0, source.length] as const
 }

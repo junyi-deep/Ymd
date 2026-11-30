@@ -4,13 +4,13 @@ import type { AppShortcut, ShortcutOverrides } from './shortcuts'
 
 export type FileKind = 'markdown' | 'drawing'
 export type Scope = 'library' | 'local' | 'journal'
-export const journalCleanupChoices = [['off', '关闭'], ['1', '仅保留今日空日志'], ['7', '保留最近 7 天'], ['30', '保留最近 30 天']] as const
-export type JournalCleanup = (typeof journalCleanupChoices)[number][0]
+export const journalCleanupRange = { min: 1, max: 365 } as const
 export type JournalDay = { date: string; path: string }
 export type JournalList = { root: Entry; today: string; days: JournalDay[] }
 export type EditorMode = 'markdown' | 'outline' | 'map'
 export type Theme = 'system' | 'light' | 'dark'
 export type MarkdownPageWidth = 'narrow' | 'normal' | 'wide'
+export type DiffDetail = 'line' | 'word' | 'character'
 export const markdownPageWidths = [['narrow', '窄'], ['normal', '标准'], ['wide', '宽']] as const
 export type CodeBlockPreferences = { lineNumbers: boolean; wrap: boolean }
 export const paneWidths = { sidebar: { min: 160, max: 440 }, outline: { min: 152, max: 420 }, map: { min: 188, max: 480 } } as const
@@ -107,7 +107,8 @@ export interface ContextMenuItem {
 
 export interface Preferences {
   theme: Theme
-  journalCleanup: JournalCleanup
+  journalCleanup: boolean
+  journalCleanupDays: number
   size: 'small' | 'normal' | 'large' | 'custom'
   interfaceFontSize: number
   interfaceFont: string
@@ -133,6 +134,8 @@ export interface Preferences {
   markdownOutline: MarkdownOutlinePreferences
   sidebarWidth?: number
   markdownPageWidth: MarkdownPageWidth
+  gitDiffFull: boolean
+  gitDiffDetail: DiffDetail
   outlinePageWidth: MarkdownPageWidth
   outlineRemainderVisible: boolean
   mapRemainderVisible: boolean
@@ -170,11 +173,12 @@ export const windowShadowColors = [
 export type WindowShadowPreferences = { enabled: boolean; preset: keyof typeof windowShadowPresets; color: string }
 
 export const defaultPreferences: Preferences = {
-  theme: 'system', journalCleanup: 'off', size: 'normal', interfaceFontSize: 13, interfaceFont: 'system-ui', documentFontSize: 16,
+  theme: 'system', journalCleanup: true, journalCleanupDays: 3, size: 'normal', interfaceFontSize: 13, interfaceFont: 'system-ui', documentFontSize: 16,
   windowTransparent: true, windowBlur: true, libraryCollapsed: false, localCollapsed: false, windowTransparency: 80, showFilenameTitle: false, recentLimit: 50, expandedFolders: [], hiddenLocalEntries: [], animations: true, documentTheme: 'classic',
   windowShadow: { enabled: true, preset: 'normal', color: windowShadowColors[0][0] },
   attachmentMode: 'relative', attachmentFolder: 'assets', showAttachmentDirectories: false,
   markdownOutline: { position: 'right', numbering: 'none', visible: false },
+  gitDiffFull: false, gitDiffDetail: 'word',
   markdownPageWidth: 'normal', outlinePageWidth: 'normal', outlineRemainderVisible: true, mapRemainderVisible: true,
   mapOverview: { visible: false, position: 'left' }, mapDefaults: {},
   codeBlocks: { lineNumbers: false, wrap: false }, outlineCodeLineNumbers: false,
@@ -259,6 +263,7 @@ export interface Desktop {
   removeRecentEntries(paths: string[]): Promise<Entry[]>
   reorderRecent(path: string, target: string, after: boolean): Promise<Entry[]>
   setFolderExpanded(path: string, expanded: boolean): Promise<void>
+  collapseAllFolders(): Promise<void>
   recordDocumentOpen(path: string): Promise<void>
   openHistoryDocument(path: string): Promise<DocumentFile | null>
   onDocumentHistory(callback: (entries: Entry[]) => void): () => void

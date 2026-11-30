@@ -55,7 +55,7 @@ export default function JournalStream({ list, active, drafts, remoteImages, foll
   const current = days.findIndex(day => day.path === active)
   const limit = Math.max(count, current + 1)
   useEffect(() => { selected.current?.scrollIntoView({ block: 'nearest' }) }, [active, current < 0])
-  return <section className="journal-stream" aria-label="每日小记">
+  return <section className="journal-stream" data-width={width} aria-label="每日小记">
     <header className="journal-stream-header">
       <h1>每日小记</h1>
       <button type="button" className="tool-button" disabled={cleaning} onClick={clean}>
@@ -66,7 +66,7 @@ export default function JournalStream({ list, active, drafts, remoteImages, foll
       {days.slice(0, limit).map(day => {
         const editing = day.path === active
         return <article key={day.date} ref={editing ? selected : undefined} className="journal-day" data-journal-date={day.date}
-          data-editing={editing} data-width={width} aria-label={day.date}>
+          data-editing={editing} aria-label={day.date}>
           <header className="journal-day-header">
             <h2>{editing ? <time dateTime={day.date}>{day.date}</time> :
               <button type="button" onClick={() => open(day.date)} aria-label={'编辑小记 ' + day.date}>

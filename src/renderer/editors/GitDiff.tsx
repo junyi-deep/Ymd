@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, GitCompareArrows, ListFilter, ListTree, TextCursorInput, X } from 'lucide-react'
 import { Text } from '@codemirror/state'
-import type { GitFileHistory, GitFileVersion } from '../../shared/contracts'
+import type { DiffDetail, GitFileHistory, GitFileVersion } from '../../shared/contracts'
 import { GitMergeEditor, type ApplyGitChunk, type GitDiffControls, type GitDiffNavigation } from './GitMergeEditor'
 import { currentFile, GitVersionPicker } from './GitVersionPicker'
-import { diffDetails, type DiffDetail } from './gitDiffChanges'
+import { diffDetails } from './gitDiffChanges'
 import { MarkdownMenu } from './MarkdownMenu'
 
 const emptyVersion: GitFileVersion = { text: '', exists: false }
@@ -60,8 +60,9 @@ function SplitHandle({ value, set }: { value: number; set: (value: number) => vo
     }} />
 }
 
-export function GitDiff({ path, text, branch, apply, close }: {
+export function GitDiff({ path, text, branch, apply, close, full, setFull, detail, setDetail }: {
   path: string; text: string; branch: string; apply?: ApplyGitChunk; close: (position?: number) => void
+  full: boolean; setFull: (value: boolean) => void; detail: DiffDetail; setDetail: (value: DiffDetail) => void
 }) {
   const [repository, setRepository] = useState<{ history: GitFileHistory; headVersion?: GitFileVersion; baseline: string } | null>()
   const history = repository?.history
@@ -73,8 +74,6 @@ export function GitDiff({ path, text, branch, apply, close }: {
   const pair = leftRef + ':' + rightRef
   const versions = loaded?.pair === pair ? loaded : undefined
   const [error, setError] = useState('')
-  const [full, setFull] = useState(false)
-  const [detail, setDetail] = useState<DiffDetail>('word')
   const [detailMenu, setDetailMenu] = useState(false)
   const [navigation, setNavigation] = useState<(GitDiffNavigation & { pair: string })>()
   const controls = useRef<GitDiffControls>(null)
@@ -92,8 +91,8 @@ export function GitDiff({ path, text, branch, apply, close }: {
     rightRef === currentFile && leftRef === history?.previous
   const sameContent = left && right && left.eq(right)
   const nav = !error && left && right && !sameContent && navigation?.pair === pair ? navigation : undefined
-  const canPrevious = !!nav && nav.index > 0
-  const canNext = !!nav && nav.index + 1 < nav.count
+  const canPrevious = !!nav && (nav.count === 1 || nav.index > 0)
+  const canNext = !!nav && (nav.count === 1 || nav.index + 1 < nav.count)
   const move = (direction: number) => {
     if (direction < 0 ? canPrevious : canNext) controls.current?.move(direction)
   }
@@ -168,7 +167,7 @@ export function GitDiff({ path, text, branch, apply, close }: {
         }))} />}
       </div>
       <button type="button" className="tool-button" aria-label="显示完整内容" aria-pressed={full}
-        title={full ? '切换为仅显示变化' : '切换为完整内容'} onClick={() => setFull(value => !value)}>
+        title={full ? '切换为仅显示变化' : '切换为完整内容'} onClick={() => setFull(!full)}>
         {full ? <ListTree size={16} /> : <ListFilter size={16} />}<span className="git-diff-display-label">{full ? '完整内容' : '仅显示变化'}</span>
       </button>
       <button type="button" ref={back} className="icon-button" title="返回编辑" aria-label="返回编辑" onClick={() => close()}><X size={17} /></button>

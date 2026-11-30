@@ -14,7 +14,7 @@ function validDate(value: unknown): value is string {
 }
 
 const previewLimit = 4096
-const emptyLine = /^[ \t]*(?:[-+*][ \t]*)?$/
+const emptyLine = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]*)?$/
 
 export class Journals {
   constructor(readonly root: string) {}
@@ -55,11 +55,11 @@ export class Journals {
     return { text: data.text, truncated: data.size > previewLimit }
   }
 
-  async clean(cutoff: string, protectedFile: (file: string) => boolean, trash: (file: string) => Promise<void>) {
+  async clean(cutoff: string, protectedFile: (file: string) => boolean, trash: (file: string) => Promise<void>, earliest?: string) {
     const removed: string[] = []
     let failed = 0
     for (const day of await this.list()) {
-      if (day.date >= cutoff || protectedFile(day.path)) continue
+      if (day.date >= cutoff || earliest && day.date < earliest || protectedFile(day.path)) continue
       try {
         const file = await this.checkedFile(day.date)
         if (!file) continue

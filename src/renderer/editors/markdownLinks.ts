@@ -3,6 +3,19 @@ import { marked } from 'marked'
 import type { EditorState, Text } from '@codemirror/state'
 import { decodeImageAttribute } from './markdownImageSyntax'
 
+export function compactMarkdownLinks(root: ParentNode) {
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    const href = link.getAttribute('href')!
+    const label = link.textContent ?? ''
+    link.title ||= href
+    if (label !== href && 'http://' + label !== href && 'https://' + label !== href) continue
+    try {
+      const url = new URL(href)
+      if (url.protocol === 'https:' || url.protocol === 'http:') link.textContent = url.host
+    } catch { /* Preserve labels for relative document links. */ }
+  }
+}
+
 const definitions = new WeakMap<Text, ReturnType<typeof marked.lexer>['links']>()
 export const linkText = (source: string) => decodeImageAttribute(source.replace(/\\([!-\/:-@\[-\x60{-~])/g, '$1'))
 

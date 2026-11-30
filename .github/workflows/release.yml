@@ -64,6 +64,8 @@ jobs:
         run: node node_modules/electron/cli.js scripts/check-git-diff.cjs
       - name: Check startup and document opening
         run: node node_modules/electron/cli.js scripts/check-file-opening.cjs
+      - name: Check journal cleanup and outline editing
+        run: node node_modules/electron/cli.js scripts/check-journal-outline.cjs
       - name: Package
         run: npm exec -- electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
       - name: Verify macOS update bundle

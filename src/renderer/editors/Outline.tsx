@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import type { DocumentViewPosition } from './viewPosition'
 import { renderedSelection } from './outlineTextStyle'
 import { OutlineSelectionMenu, type OutlineStyle } from './OutlineSelectionMenu'
+import { OutlineDepthControl } from './OutlineDepthControl'
+import { markdownPlainText } from './markdownHtml'
 import type { Links } from 'marked'
 import { markdownPageWidths, type CodeBlockPreferences, type MarkdownPageWidth } from '../../shared/contracts'
 import { atVisualBoundary } from './outlineCaret'
@@ -23,6 +25,9 @@ const historyLimit = 100
 const typingTypes = new Set(['insertText', 'deleteContentBackward', 'deleteContentForward'])
 const blockTitle = (node: Block) => node.text.split('\n')[0].trim() || '空块'
 const cursor = (id: string, start: number, end = start): OutlineCaret => ({ id, start, end })
+const withoutTrailingBreak = (text: string) => text.replace(/\r?\n$/, '')
+const treeDepth = (nodes: Block[], hidden?: Set<string>): number => nodes.reduce((depth, node) =>
+  Math.max(depth, 1 + (hidden?.has(node.id) ? 0 : treeDepth(node.children, hidden))), 0)
 
 export function OutlineEditor({ text, name, path, platform, remoteImages, sessions, width, setWidth, remainderVisible, setRemainderVisible, followLink, onChange, position, filenameTitle, find, findHost, codeOptions, editRemainderLine, embedded = false }: {
   position: DocumentViewPosition
@@ -48,7 +53,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
   const [widthMenu, setWidthMenu] = useState(false)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number }>()
   const [textMenu, setTextMenu] = useState<{
-    ranges: OutlineCaret[]; editing?: string; branch?: string; copy: string; x: number; y: number
+    ranges: OutlineCaret[]; editing?: string; branch?: string; plain: string; markdown: string; x: number; y: number
   }>()
   const references = useMemo(() => outlineReferences(text), [text])
   const links = useMemo<Links | undefined>(() => references ? JSON.parse(references) : undefined, [references])
@@ -112,7 +117,11 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
 
   const breadcrumb = useMemo(() => scope ? blockPath(blocks, scope) : [], [blocks, scope])
   const focused = breadcrumb.at(-1)
-  const visible = useMemo(() => flattenBlocks(focused ? [focused] : blocks, collapsed), [focused, blocks, collapsed])
+  const branchBlocks = useMemo(() => focused ? [focused] : blocks, [focused, blocks])
+  const visible = useMemo(() => flattenBlocks(branchBlocks, collapsed), [branchBlocks, collapsed])
+  const maxDepth = useMemo(() => treeDepth(branchBlocks), [branchBlocks])
+  const visibleDepth = useMemo(() => treeDepth(branchBlocks, collapsed), [branchBlocks, collapsed])
+  const branchCount = useMemo(() => flattenBlocks(branchBlocks).length, [branchBlocks])
   const selectedSet = new Set(selected)
   const fileSearch = useOutlineFind({
     find, host: findHost, root, platform, blocks, projection: session.projection,
@@ -243,6 +252,20 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     syncCollapsed(next)
   }
 
+  function setDepth(limit: number) {
+    const next = new Set(collapsed)
+    const visit = (nodes: Block[], level: number) => {
+      for (const node of nodes) {
+        if (node.children.length === 0) continue
+        if (level >= limit) next.add(node.id)
+        else next.delete(node.id)
+        visit(node.children, level + 1)
+      }
+    }
+    visit(branchBlocks, 1)
+    syncCollapsed(next)
+  }
+
   function setBranch(id?: string, clear = true) {
     session.scope = id
     setScope(id)
@@ -294,7 +317,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     root.current?.focus({ preventScroll: true })
   }
 
-  function insertAboveCode(block: Block, text: string) {
+  function insertAboveBlock(block: Block, text: string) {
     const insert = newBlock(text, block.marker)
     if (change(nodes => {
       const found = locateBlock(nodes, block.id)
@@ -302,6 +325,53 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       found.siblings.splice(found.index, 0, insert)
       return true
     }, { after: cursor(insert.id, text.length) }) && scope === block.id) setBranch(undefined, false)
+  }
+
+  function renderedRanges() {
+    const selection = document.getSelection()
+    if (!selection?.rangeCount || selection.isCollapsed || !root.current) return []
+    const range = selection.getRangeAt(0)
+    if (!root.current.contains(range.startContainer) || !root.current.contains(range.endContainer)) return []
+    const previews = new Map([...root.current.querySelectorAll<HTMLElement>('.outline-preview')].map(preview =>
+      [preview.closest<HTMLElement>('[data-outline-block]')?.dataset.outlineBlock, preview]))
+    return visible.flatMap(block => {
+      const preview = previews.get(block.id)
+      const offsets = preview && renderedSelection(block.text, preview)
+      return offsets ? [cursor(block.id, ...offsets)] : []
+    })
+  }
+
+  function rangeMarkdown(ranges: OutlineCaret[]) {
+    const byId = new Map(visible.map(block => [block.id, block]))
+    return withoutTrailingBreak(ranges.map(({ id, start, end }) => byId.get(id)?.text.slice(start, end) ?? '').join('\n'))
+  }
+
+  function removeText(ranges: OutlineCaret[]) {
+    if (!ranges.length) return
+    const selectedById = new Map(ranges.map(range => [range.id, range]))
+    change(next => {
+      const leaves = new Set<string>()
+      for (const block of flattenBlocks(next)) {
+        const range = selectedById.get(block.id)
+        if (!range) continue
+        const { id, start, end } = range
+        if (ranges.length > 1 && !block.children.length && start === 0 && end === block.text.length) leaves.add(id)
+        else block.text = block.text.slice(0, start) + block.text.slice(end)
+      }
+      removeBranches(next, leaves)
+      return true
+    })
+    document.getSelection()?.removeAllRanges()
+    root.current?.focus({ preventScroll: true })
+  }
+
+  function clipboardSelection() {
+    if (selected.length) {
+      const text = withoutTrailingBreak(writeBranches(selectedBranches(blocks, selectedSet)))
+      return { text, cut: () => remove(selected) }
+    }
+    const ranges = renderedRanges()
+    if (ranges.length) return { text: withoutTrailingBreak(document.getSelection()?.toString() ?? ''), cut: () => removeText(ranges) }
   }
 
   function structure(event: KeyboardEvent<HTMLTextAreaElement>, block: Block) {
@@ -409,7 +479,16 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     const mod = platform === 'darwin' ? metaKey : ctrlKey
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-outline-block]') : null
     const id = editing ?? selected.at(-1) ?? target?.dataset.outlineBlock
-    if (mod && !altKey && ['z', 'y'].includes(key.toLowerCase())) {
+    if (!editing && mod && !altKey && !shiftKey && ['c', 'x'].includes(key.toLowerCase())) {
+      const selected = clipboardSelection()
+      if (!selected) return
+      event.preventDefault()
+      event.stopPropagation()
+      const snapshot = session.blocks
+      void navigator.clipboard.writeText(selected.text).then(() => {
+        if (key.toLowerCase() === 'x' && snapshot === session.blocks) selected.cut()
+      }).catch(() => {})
+    } else if (mod && !altKey && ['z', 'y'].includes(key.toLowerCase())) {
       event.preventDefault()
       event.stopPropagation()
       restore(shiftKey || key.toLowerCase() === 'y')
@@ -439,9 +518,12 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       anchor.current = visible[0]?.id
       rangeEnd.current = visible.at(-1)?.id
       root.current?.focus({ preventScroll: true })
-    } else if (!editing && selected.length && (key === 'Backspace' || key === 'Delete')) {
+    } else if (!editing && (key === 'Backspace' || key === 'Delete')) {
+      const ranges = selected.length ? [] : renderedRanges()
+      if (!selected.length && !ranges.length) return
       event.preventDefault()
-      remove(selected)
+      if (selected.length) remove(selected)
+      else removeText(ranges)
     } else if (!editing && id && key === 'Enter' && event.target === root.current) {
       event.preventDefault()
       cursorTo(cursor(id, 0))
@@ -494,13 +576,12 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
   }
 
   function copy(event: ClipboardEvent<HTMLDivElement>, cut: boolean) {
-    if (event.target instanceof Element && event.target.closest('.outline-code-card')) return
-    if (!selected.length || event.target instanceof HTMLTextAreaElement || document.getSelection()?.isCollapsed === false) return
-    const branches = selectedBranches(blocks, selectedSet)
-    if (!branches.length) return
+    if (editing || event.target instanceof Element && event.target.closest('.outline-code-card')) return
+    const selected = clipboardSelection()
+    if (!selected) return
     event.preventDefault()
-    event.clipboardData.setData('text/plain', writeBranches(branches))
-    if (cut) remove(selected)
+    event.clipboardData.setData('text/plain', selected.text)
+    if (cut) selected.cut()
   }
 
   function paste(event: ClipboardEvent<HTMLDivElement>) {
@@ -551,7 +632,8 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
 
   function selectedTextMenu(event: MouseEvent<HTMLElement>, node: Block) {
     const target = event.currentTarget
-    let copied = ''
+    let plain: string
+    let markdown: string
     let ranges: OutlineCaret[]
     let editing: string | undefined
     let branch: string | undefined
@@ -560,27 +642,25 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       if (selectionStart === selectionEnd) return
       editing = node.id
       ranges = [cursor(node.id, selectionStart, selectionEnd)]
-      copied = target.value.slice(selectionStart, selectionEnd)
+      markdown = target.value.slice(selectionStart, selectionEnd)
+      plain = markdownPlainText(markdown)
     } else if (selectedSet.size > 1 && selectedSet.has(node.id)) {
       ranges = visible.filter(block => selectedSet.has(block.id)).map(block => cursor(block.id, 0, block.text.length))
-      copied = writeBranches(selectedBranches(blocks, selectedSet))
+      const branches = selectedBranches(blocks, selectedSet)
+      markdown = writeBranches(branches)
+      plain = flattenBlocks(branches).map(block => withoutTrailingBreak(markdownPlainText(block.text))).join('\n')
       branch = node.id
     } else {
       const selection = document.getSelection()
       if (!selection?.rangeCount || !selection.getRangeAt(0).intersectsNode(target)) return
-      const previews = new Map([...root.current!.querySelectorAll<HTMLElement>('.outline-preview')].map(preview =>
-        [preview.closest<HTMLElement>('[data-outline-block]')?.dataset.outlineBlock, preview]))
-      ranges = visible.flatMap(block => {
-        const preview = previews.get(block.id)
-        const selected = preview && renderedSelection(block.text, preview)
-        return selected ? [cursor(block.id, ...selected)] : []
-      })
-      copied = selection.toString()
+      ranges = renderedRanges()
+      markdown = rangeMarkdown(ranges)
+      plain = selection.toString()
     }
     if (!ranges.length) return
     event.preventDefault()
     setMenu(undefined)
-    setTextMenu({ ranges, editing, branch, copy: copied, x: event.clientX, y: event.clientY })
+    setTextMenu({ ranges, editing, branch, plain: withoutTrailingBreak(plain), markdown: withoutTrailingBreak(markdown), x: event.clientX, y: event.clientY })
   }
 
   function applyTextStyle(style: OutlineStyle) {
@@ -602,7 +682,12 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
   }
 
   function render(nodes: Block[]) {
+    let ordinal: number | undefined
+    let delimiter: string | undefined
     return <ul>{nodes.map(node => {
+      const marker = /^(\d+)([.)])$/.exec(node.marker)
+      ordinal = marker ? (ordinal !== undefined && delimiter === marker[2] ? ordinal + 1 : Number(marker[1])) : undefined
+      delimiter = marker?.[2]
       const closed = collapsed.has(node.id)
       const code = outlineCode(node.text)
       const override = code ? codeDisplay.get(node.id) : undefined
@@ -633,7 +718,8 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
           <span className="outline-controls">
             {node.children.length > 0 && <button className="outline-toggle" aria-label={closed ? '展开子块' : '折叠子块'}
               aria-expanded={!closed} onClick={() => collapse(node.id, !closed)}><ChevronRight size={13} /></button>}
-            <button className="outline-bullet" type="button" data-closed={closed} aria-label={'聚焦块 ' + blockTitle(node)}
+            <button className="outline-bullet" type="button" data-closed={closed} data-number={ordinal === undefined ? undefined : `${ordinal}${delimiter}`}
+              aria-label={'聚焦块 ' + blockTitle(node)}
               draggable={node.id !== scope} onClick={event => {
                 if (event.shiftKey || event.metaKey || event.ctrlKey) select(node.id, event.shiftKey, !event.shiftKey)
                 else setBranch(node.id)
@@ -660,11 +746,6 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
               setEditing(current => current === node.id ? undefined : current)
             }}
             rememberCaret={(from, to) => { codeCaret.current = cursor(node.id, from, to) }}
-            changeOpening={(value, at) => {
-              const next = editBlockText(session.blocks, node.id, value)
-              if (next) change(next, { after: cursor(node.id, at) })
-            }}
-            insertAbove={value => insertAboveCode(node, value)}
             remove={() => {
               if (!node.children.length) { remove([node.id]); return }
               const next = editBlockText(session.blocks, node.id, '')
@@ -717,6 +798,16 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
   const remainder = !focused && projectionRemainder(session.projection)
   const remainderMatch = fileSearch.match?.key === 'before' || fileSearch.match?.key === 'after' ? fileSearch.match : undefined
   return <div ref={root} className="outline-editor" data-width={width} tabIndex={-1} onKeyDown={handleKeys}
+    onMouseUp={event => {
+      if (event.button !== 0 || event.currentTarget.contains(document.activeElement)) return
+      const selection = document.getSelection()
+      if (!selection?.rangeCount || selection.isCollapsed || !event.currentTarget.contains(selection.anchorNode) ||
+          !event.currentTarget.contains(selection.focusNode)) return
+      const range = selection.getRangeAt(0).cloneRange()
+      event.currentTarget.focus({ preventScroll: true })
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }}
     onKeyDownCapture={event => { if (fileSearch.keydown(event.nativeEvent)) { event.preventDefault(); event.stopPropagation() } }}
     onCopy={event => copy(event, false)} onCut={event => copy(event, true)} onPaste={paste}
     onClick={event => {
@@ -737,7 +828,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     }}>
     {media && <MediaViewer request={media} close={() => setMedia(undefined)} />}
     <div className="outline-content">
-      {(!embedded || focused) && <div className="outline-toolbar" role="toolbar" aria-label="大纲工具栏">
+      {(!embedded || focused || maxDepth > 1) && <div className="outline-toolbar" role="toolbar" aria-label="大纲工具栏">
         <nav aria-label="大纲路径">
           {focused && <>
             <button className="tool-button" onClick={() => setBranch()}>{name.replace(/\.(?:md|markdown)$/i, '')}</button>
@@ -746,6 +837,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
                 : <button className="tool-button" onClick={() => setBranch(node.id)}>{blockTitle(node)}</button>}</span>)}
           </>}
         </nav>
+        <OutlineDepthControl max={maxDepth} visible={visibleDepth} allExpanded={visible.length === branchCount} setDepth={setDepth} />
         {!embedded && <div className="menu-anchor">
           <button type="button" className="icon-button" title="页宽设置" aria-label="页宽设置" aria-haspopup="menu" aria-expanded={widthMenu}
             onClick={() => setWidthMenu(!widthMenu)}><BetweenHorizontalStart size={16} /></button>
@@ -755,19 +847,23 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
         </div>}
       </div>}
       {filenameTitle}
-      {render(focused ? [focused] : blocks)}
-      <button className="tool-button outline-add" onClick={() => addBlock(focused?.id)}><Plus size={17} />新增块</button>
+      {render(branchBlocks)}
+      {!blocks.length && !text.trim() && <button className="tool-button outline-add" onClick={() => addBlock()}><Plus size={17} />新增块</button>}
       {remainderMatch && <OutlineFindSource source={session.projection[remainderMatch.key === 'before' ? 'before' : 'after']} match={remainderMatch} excerpt />}
       {remainder && <DocumentRemainder text={remainder} className="outline-surrounding" {...{ path, remoteImages, links }}
         visible={remainderVisible} onToggle={setRemainderVisible} />}
     </div>
     {menu && createPortal(<MarkdownMenu point={menu} nativeStyle close={() => setMenu(undefined)} items={[
       { label: '聚焦此分支', run: () => setBranch(menu.id) },
+      { label: '新增上方块', run: () => {
+        const found = locateBlock(blocks, menu.id)
+        if (found) insertAboveBlock(found.siblings[found.index], '')
+      } },
       { label: '新增子块', run: () => addBlock(menu.id) },
       { label: '删除所选块', separator: true, run: () => remove(selected) },
     ]} />, document.body)}
     {textMenu && createPortal(<OutlineSelectionMenu point={textMenu} close={() => setTextMenu(undefined)}
-      apply={applyTextStyle} copy={() => { void navigator.clipboard.writeText(textMenu.copy).catch(() => {}) }}
+      apply={applyTextStyle} copy={format => { void navigator.clipboard.writeText(textMenu[format]).catch(() => {}) }}
       blockActions={textMenu.branch ? [
         { label: '聚焦此分支', run: () => setBranch(textMenu.branch) },
         { label: '新增子块', run: () => addBlock(textMenu.branch) },

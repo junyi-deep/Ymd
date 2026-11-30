@@ -27,6 +27,7 @@ const desktop: Desktop = {
   removeRecentEntries: paths => ipcRenderer.invoke('ymd:removeRecentEntries', paths),
   reorderRecent: (path, target, after) => ipcRenderer.invoke('ymd:reorderRecent', path, target, after),
   setFolderExpanded: (path, expanded) => ipcRenderer.invoke('ymd:setFolderExpanded', path, expanded),
+  collapseAllFolders: () => ipcRenderer.invoke('ymd:collapseAllFolders'),
   recordDocumentOpen: path => ipcRenderer.invoke('ymd:recordDocumentOpen', path),
   openHistoryDocument: path => ipcRenderer.invoke('ymd:openHistoryDocument', path),
   onDocumentHistory: callback => {

@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useRef } from 'react'
 import { Marked, marked, type Links } from 'marked'
 import { markdownBody } from './markdownExtras'
 import { sanitizeMarkdownHtml } from './markdownHtml'
+import { compactMarkdownLinks } from './markdownLinks'
 import { decodeImageAttribute, markdownImageLine, readHtmlImage } from './markdownImageSyntax'
 import { createMarkdownImage, displayMath, mountBlockPreview, type PreviewImage } from './markdownPreviewMedia'
 import { diagramKind, type PreviewBlockKind } from './renderDiagram'
@@ -100,6 +101,7 @@ export const OutlineMarkdown = memo(function OutlineMarkdown({ text, path, remot
       const template = document.createElement('template')
       template.innerHTML = source ? sanitizeMarkdownHtml(parser.parser(lexer.lex(source))) : '&nbsp;'
       const output = template.content
+      compactMarkdownLinks(output)
       for (const table of output.querySelectorAll('table')) {
         const viewport = document.createElement('div')
         viewport.className = 'outline-table-scroll'

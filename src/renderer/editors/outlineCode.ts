@@ -26,13 +26,7 @@ export function outlineCode(text: string) {
   const selfClosing = lines.length === 2
   const code = lines.slice(1, -1).join('\n')
   return {
-    code, info: open[3], offset: lines[0].length + 1, opening: lines[0], markerStart: open[1].length,
-    withOpening(value: string) {
-      const marker = openingFence.exec(value)?.[2]
-      const end = marker && marker[0] === close[2][0] && marker.length > close[2].length
-        ? close[1] + marker + close[3] : lines.at(-1)!
-      return [value, ...lines.slice(1, -1), end, ...suffix].join('\n')
-    },
+    code, info: open[3], offset: lines[0].length + 1,
     withLanguage(value: string) {
       return [open[1] + open[2] + replaceCodeLanguage(open[3], value), ...lines.slice(1), ...suffix].join('\n')
     },
