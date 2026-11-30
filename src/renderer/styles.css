@@ -1074,8 +1074,8 @@ dialog footer .conflict-overwrite { background: #9b3438; color: #fff; }
 .journal-more { display: flex; margin: 12px auto 0; }
 
 .tree-batch-actions button[aria-label="删除"]:not(:disabled) { color: light-dark(#b72932, #ff858a); }
-.sidebar-footer-actions { display: flex; align-items: center; gap: 3px; }
-.sidebar-footer-actions .tree-row { flex: 1; width: auto; }
+.sidebar-footer-actions { display: flex; align-items: center; gap: 3px; margin-top: 8px; }
+.sidebar-footer-actions .sidebar-footer { flex: 1; width: auto; margin-top: 0; }
 .sidebar-footer-actions .icon-button:disabled { opacity: .4; }
 
 .journal-day-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }

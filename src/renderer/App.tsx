@@ -1141,8 +1141,8 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
           {release?.update && <button className="tree-row" onClick={() => { setSettingsPage('应用更新'); setSettings(true) }}>
             <CircleAlert size={16} /><span>可更新至 {release.update.version}</span>
           </button>}
-          <div className="sidebar-footer sidebar-footer-actions">
-            <button className="tree-row" onClick={() => commandRef.current('preferences')}><Settings2 size={18} /><span>设置</span></button>
+          <div className="sidebar-footer-actions">
+            <button className="tree-row sidebar-footer" onClick={() => commandRef.current('preferences')}><Settings2 size={18} /><span>设置</span></button>
             <IconButton label="收起所有文件夹" disabled={!expandedFolders.size} click={() => run(() => window.desktop.collapseAllFolders())}><Folders size={17} /></IconButton>
           </div>
           <PaneResize pane="sidebar" side="left" apply={sidebarWidth => updatePreferences({ sidebarWidth })} />
