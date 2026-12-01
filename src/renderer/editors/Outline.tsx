@@ -16,9 +16,9 @@ import { MarkdownMenu } from './MarkdownMenu'
 import { OutlineCodeCard } from './OutlineCodeCard'
 import { completeCodeFence, outlineCode, pairOutlineFence } from './outlineCode'
 import { OutlineMarkdown, outlineReferences } from './OutlineMarkdown'
-import { diagramBodyLines, locateBlock, newBlock, projectionRemainder, writeList, type Block, type Projection } from './listProjection'
+import { diagramBodyLines, locateBlock, newBlock, orderedListMarker, orderedMarkers, projectionRemainder, writeList, type Block, type Projection } from './listProjection'
 import { OutlineFindSource, useOutlineFind } from './outlineFind'
-import { blockPath, editBlockText, flattenBlocks, moveBranches, openOutline, readBranches, removeBranches, selectedBranches, writeBranches,
+import { blockPath, editBlockText, flattenBlocks, moveBranches, openOutline, readBranches, removeBranches, selectedBranches, selectedTextBranches, writeBranches,
   type OutlineCaret, type OutlineDrop, type OutlineFrame, type OutlineSession } from './outlineEditing'
 
 const historyLimit = 100
@@ -26,6 +26,10 @@ const typingTypes = new Set(['insertText', 'deleteContentBackward', 'deleteConte
 const blockTitle = (node: Block) => node.text.split('\n')[0].trim() || '空块'
 const cursor = (id: string, start: number, end = start): OutlineCaret => ({ id, start, end })
 const withoutTrailingBreak = (text: string) => text.replace(/\r?\n$/, '')
+const plainBranches = (nodes: Block[], indent = ''): string[] => nodes.flatMap(node => [
+  ...withoutTrailingBreak(markdownPlainText(node.text)).split('\n').map(line => indent + line),
+  ...plainBranches(node.children, indent + '\t'),
+])
 const treeDepth = (nodes: Block[], hidden?: Set<string>): number => nodes.reduce((depth, node) =>
   Math.max(depth, 1 + (hidden?.has(node.id) ? 0 : treeDepth(node.children, hidden))), 0)
 
@@ -341,11 +345,6 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     })
   }
 
-  function rangeMarkdown(ranges: OutlineCaret[]) {
-    const byId = new Map(visible.map(block => [block.id, block]))
-    return withoutTrailingBreak(ranges.map(({ id, start, end }) => byId.get(id)?.text.slice(start, end) ?? '').join('\n'))
-  }
-
   function removeText(ranges: OutlineCaret[]) {
     if (!ranges.length) return
     const selectedById = new Map(ranges.map(range => [range.id, range]))
@@ -419,6 +418,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     if (!found) return
     const { siblings, index, parent } = found
     const node = siblings[index]
+    const ordinal = orderedMarkers(siblings)[index]
     let after: OutlineCaret | undefined
     if (move) {
       const target = index + (key === 'ArrowUp' ? -1 : 1)
@@ -426,15 +426,19 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       siblings.splice(index, 1)
       siblings.splice(target, 0, node)
       after = at
+    } else if (ordinal && (merge || key === 'Enter' && !node.text.trim() && !node.children.length)) {
+      node.marker = '-'
+      after = at
     } else if (key === 'Enter') {
       if (at.start === 0 && at.end === 0 && node.text && node.id !== scope) {
         const newNode = newBlock('', node.marker)
         siblings.splice(index, 0, newNode)
         after = cursor(newNode.id, 0)
       } else {
-        const child = node.id === scope || node.children.length > 0 && !collapsed.has(node.id) && at.start === node.text.length
+        const child = node.id === scope || !ordinal && node.children.length > 0 && !collapsed.has(node.id) && at.start === node.text.length
         const atStartOfScope = node.id === scope && at.start === 0 && at.end === 0
-        const newNode = newBlock(atStartOfScope ? '' : node.text.slice(at.end), child ? node.children[0]?.marker ?? node.marker : node.marker)
+        const nextMarker = ordinal && ordinal.number < 999_999_999 ? `${ordinal.number + 1}${ordinal.delimiter}` : node.marker
+        const newNode = newBlock(atStartOfScope ? '' : node.text.slice(at.end), child ? node.children[0]?.marker ?? node.marker : nextMarker)
         if (!atStartOfScope) node.text = node.text.slice(0, at.start)
         if (child) { node.children.unshift(newNode); collapse(node.id, false) }
         else siblings.splice(index + 1, 0, newNode)
@@ -443,7 +447,6 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     } else if (key === 'Tab' && !shiftKey) {
       const previous = siblings[index - 1]
       if (!previous || node.id === scope) { event.preventDefault(); return }
-      node.marker = previous.children[0]?.marker ?? node.marker
       previous.children.push(...siblings.splice(index, 1))
       collapse(previous.id, false)
       after = at
@@ -451,7 +454,6 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       if (!parent || parent.id === scope) { event.preventDefault(); return }
       const outer = locateBlock(next, parent.id)!
       siblings.splice(index, 1)
-      node.marker = parent.marker
       outer.siblings.splice(outer.index + 1, 0, node)
       after = at
     } else if (node.id === scope) {
@@ -460,7 +462,6 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       const previous = siblings[index - 1]
       after = cursor(previous.id, previous.text.length)
       previous.text += node.text
-      for (const child of node.children) child.marker = previous.children[0]?.marker ?? child.marker
       previous.children.push(...node.children)
       siblings.splice(index, 1)
     } else if (!node.text && !node.children.length) {
@@ -536,6 +537,19 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     const value = input.value
     const before = inputBefore.current?.id === block.id ? inputBefore.current : cursor(block.id, block.text.length)
     inputBefore.current = undefined
+    const prefix = /^(1[.)])[ \t]/.exec(value)
+    if (!native.isComposing && native.inputType === 'insertText' && prefix && input.selectionStart === prefix[0].length &&
+        input.selectionEnd === input.selectionStart && !orderedListMarker.test(block.marker)) {
+      change(nodes => {
+        const found = locateBlock(nodes, block.id)
+        if (!found) return false
+        const node = found.siblings[found.index]
+        node.marker = prefix[1]
+        node.text = value.slice(prefix[0].length)
+        return true
+      }, { before, after: cursor(block.id, 0) })
+      return
+    }
     const composing = composition.current?.id === block.id ? composition.current : undefined
     const now = performance.now()
     const group = typing.current
@@ -600,7 +614,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       const list = target && id !== scope ? target.siblings : scoped?.children ?? nodes
       const index = target && id !== scope ? target.index + 1 : list.length
       const marker = list[0]?.marker ?? scoped?.marker ?? '-'
-      for (const node of pasted) node.marker = marker
+      if (!branches) pasted[0].marker = marker
       list.splice(index, 0, ...pasted)
       if (scope && id === scope) collapse(scope, false)
       return true
@@ -632,8 +646,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
 
   function selectedTextMenu(event: MouseEvent<HTMLElement>, node: Block) {
     const target = event.currentTarget
-    let plain: string
-    let markdown: string
+    let copied: Block[]
     let ranges: OutlineCaret[]
     let editing: string | undefined
     let branch: string | undefined
@@ -642,25 +655,22 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
       if (selectionStart === selectionEnd) return
       editing = node.id
       ranges = [cursor(node.id, selectionStart, selectionEnd)]
-      markdown = target.value.slice(selectionStart, selectionEnd)
-      plain = markdownPlainText(markdown)
-    } else if (selectedSet.size > 1 && selectedSet.has(node.id)) {
+      copied = [{ ...node, text: target.value.slice(selectionStart, selectionEnd), children: [] }]
+    } else if (selectedSet.has(node.id)) {
       ranges = visible.filter(block => selectedSet.has(block.id)).map(block => cursor(block.id, 0, block.text.length))
-      const branches = selectedBranches(blocks, selectedSet)
-      markdown = writeBranches(branches)
-      plain = flattenBlocks(branches).map(block => withoutTrailingBreak(markdownPlainText(block.text))).join('\n')
+      copied = selectedBranches(blocks, selectedSet)
       branch = node.id
     } else {
       const selection = document.getSelection()
       if (!selection?.rangeCount || !selection.getRangeAt(0).intersectsNode(target)) return
       ranges = renderedRanges()
-      markdown = rangeMarkdown(ranges)
-      plain = selection.toString()
+      copied = selectedTextBranches(blocks, ranges)
     }
     if (!ranges.length) return
     event.preventDefault()
     setMenu(undefined)
-    setTextMenu({ ranges, editing, branch, plain: withoutTrailingBreak(plain), markdown: withoutTrailingBreak(markdown), x: event.clientX, y: event.clientY })
+    setTextMenu({ ranges, editing, branch, plain: plainBranches(copied).join('\n'),
+      markdown: withoutTrailingBreak(writeBranches(copied)), x: event.clientX, y: event.clientY })
   }
 
   function applyTextStyle(style: OutlineStyle) {
@@ -682,12 +692,9 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
   }
 
   function render(nodes: Block[]) {
-    let ordinal: number | undefined
-    let delimiter: string | undefined
-    return <ul>{nodes.map(node => {
-      const marker = /^(\d+)([.)])$/.exec(node.marker)
-      ordinal = marker ? (ordinal !== undefined && delimiter === marker[2] ? ordinal + 1 : Number(marker[1])) : undefined
-      delimiter = marker?.[2]
+    const numbers = orderedMarkers(nodes)
+    return <ul>{nodes.map((node, index) => {
+      const ordinal = numbers[index]
       const closed = collapsed.has(node.id)
       const code = outlineCode(node.text)
       const override = code ? codeDisplay.get(node.id) : undefined
@@ -718,7 +725,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
           <span className="outline-controls">
             {node.children.length > 0 && <button className="outline-toggle" aria-label={closed ? '展开子块' : '折叠子块'}
               aria-expanded={!closed} onClick={() => collapse(node.id, !closed)}><ChevronRight size={13} /></button>}
-            <button className="outline-bullet" type="button" data-closed={closed} data-number={ordinal === undefined ? undefined : `${ordinal}${delimiter}`}
+            <button className="outline-bullet" type="button" data-closed={closed} data-number={ordinal ? `${ordinal.number}${ordinal.delimiter}` : undefined}
               aria-label={'聚焦块 ' + blockTitle(node)}
               draggable={node.id !== scope} onClick={event => {
                 if (event.shiftKey || event.metaKey || event.ctrlKey) select(node.id, event.shiftKey, !event.shiftKey)
@@ -784,8 +791,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
                     event.preventDefault()
                     cursorTo(cursor(node.id, 0))
                   }
-                }}>{match ? <OutlineFindSource source={node.text} match={match} />
-                  : <OutlineMarkdown block text={node.text} {...{ path, remoteImages, links }} />}</div>}
+                }}><OutlineMarkdown block text={node.text} {...{ path, remoteImages, links, match }} /></div>}
         </div>
         {node.children.length > 0 && !closed && <div className="outline-children">
           <button className="outline-guide" tabIndex={-1} aria-label="折叠此分支" onClick={() => collapse(node.id, true)} />

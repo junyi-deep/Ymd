@@ -62,10 +62,14 @@ export function renderedSelection(source: string, preview: HTMLElement) {
   if (!selection || selection.isCollapsed || !selection.rangeCount) return
   const nativeRange = selection.getRangeAt(0)
   if (!nativeRange.intersectsNode(preview)) return
+  const startsInside = preview.contains(nativeRange.startContainer)
+  const endsInside = preview.contains(nativeRange.endContainer)
+  // Intermediate blocks can be selected even before their deferred preview has rendered.
+  if (!startsInside && !endsInside) return [0, source.length] as const
   const range = document.createRange()
   range.selectNodeContents(preview)
-  if (preview.contains(nativeRange.startContainer)) range.setStart(nativeRange.startContainer, nativeRange.startOffset)
-  if (preview.contains(nativeRange.endContainer)) range.setEnd(nativeRange.endContainer, nativeRange.endOffset)
+  if (startsInside) range.setStart(nativeRange.startContainer, nativeRange.startOffset)
+  if (endsInside) range.setEnd(nativeRange.endContainer, nativeRange.endOffset)
   const selected = range.toString()
   if (!selected.trim()) return
   if (selected === preview.textContent) return [0, source.length] as const

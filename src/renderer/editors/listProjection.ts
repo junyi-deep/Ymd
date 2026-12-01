@@ -24,7 +24,20 @@ export interface Projection {
 const markdown = parser.configure([GFM, markdownImageTags, typoraMarkdown])
 const isList = (node: SyntaxNode) => node.name === 'BulletList' || node.name === 'OrderedList'
 export const listMarker = /^([-+*]|\d{1,9}[.)])$/
+export const orderedListMarker = /^(\d{1,9})([.)])$/
 export const newBlock = (text = '', marker = '-'): Block => ({ id: crypto.randomUUID(), text, marker, children: [] })
+
+export function orderedMarkers(nodes: Block[]) {
+  let number = 0
+  let delimiter: string | undefined
+  return nodes.map(node => {
+    const marker = orderedListMarker.exec(node.marker)
+    if (!marker) { delimiter = undefined; return }
+    number = delimiter === marker[2] ? number + 1 : Number(marker[1])
+    delimiter = marker[2]
+    return { number, delimiter }
+  })
+}
 
 function signature(blocks: Block[]): string {
   return JSON.stringify(blocks, (key, value) => key === 'id' ? undefined : value)
@@ -104,7 +117,15 @@ export function projectList(text: string): Projection {
     return { blocks, end }
   }
 
-  const { blocks, end } = readList(list, list.nextSibling?.from ?? body.length)
+  const blocks: Block[] = []
+  let end = list.to
+  for (let part: SyntaxNode | null = list; part && isList(part); part = part.nextSibling) {
+    const parsed = readList(part, part.nextSibling?.from ?? body.length)
+    blocks.push(...parsed.blocks)
+    end = parsed.end
+    // The outline can mix adjacent bullets and numbers. Keep lists separated by a blank line in the surrounding text.
+    if (part.nextSibling && body.slice(part.to, part.nextSibling.from).split('\n').length > 2) break
+  }
   const from = rawPosition(list.from + offset)
   const to = rawPosition(end + offset)
   return { before: text.slice(0, from), after: text.slice(to), newline, blocks,
@@ -146,10 +167,12 @@ export function writeList(projection: Projection, blocks: Block[]) {
   const { before, after, newline, original } = projection
   if (!blocks.length && !original) return before + after
   if (original && signature(blocks) === original.signature) return before + original.source + after
-  const firstMarker = projection.blocks[0]?.marker ?? blocks[0]?.marker
-  const write = (nodes: Block[], indent: string): string[] => nodes.flatMap(node => {
-    // A moved topic must remain in the same first top-level list when reopened.
-    const marker = !indent && firstMarker && firstMarker.at(-1) !== node.marker.at(-1) ? firstMarker : node.marker
+  const write = (nodes: Block[], indent: string): string[] => nodes.flatMap((node, index) => {
+    const ordered = orderedListMarker.exec(node.marker)
+    const previous = nodes[index - 1]
+    // Only an ordered marker starting at one can interrupt the previous item's paragraph.
+    const marker = ordered && previous && orderedListMarker.exec(previous.marker)?.[2] !== ordered[2]
+      ? '1' + ordered[2] : node.marker
     const left = indent + ' '.repeat(marker.length + 1)
     const [first, ...rest] = node.text.split('\n')
     return [indent + marker + (first ? ' ' + first : ''), ...rest.map(line => left + line), ...write(node.children, left)]

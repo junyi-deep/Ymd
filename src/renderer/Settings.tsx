@@ -25,6 +25,16 @@ function Row({ label, detail, children }: { label: string; detail?: string; chil
   return <div className="settings-row"><div><span>{label}</span>{detail && <p>{detail}</p>}</div>{children}</div>
 }
 
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const search = useContext(SettingSearch)
+  return <>
+    <h2 className="settings-group-title">{title}</h2>
+    <div className="settings-group"><SettingSearch.Provider value={{ ...search, page: search.page + ' ' + title }}>
+      {children}
+    </SettingSearch.Provider></div>
+  </>
+}
+
 function Choices<T extends string>({ value, choices, onChange }: {
   value: T
   choices: readonly (readonly [T, string])[]
@@ -158,6 +168,8 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
           </div>
           <h2 className="settings-group-title">文档</h2>
           <div className="settings-group">
+            <Row label="文档主题"><Choices value={preferences.documentTheme} choices={ [['classic','标准'], ['paper','纸张'], ['mono','等宽']] }
+              onChange={documentTheme => onChange({ documentTheme })} /></Row>
             <Row label="正文字号" detail="10–40 px，适用于 Markdown、侧边目录、大纲和每日小记。Ctrl＋滚轮可调整字号。">
               <input className="setting-count" type="number" aria-label="正文字号" min={documentFontSizes.min} max={documentFontSizes.max} step={1}
                 key={preferences.documentFontSize} defaultValue={preferences.documentFontSize} onBlur={event => {
@@ -167,19 +179,14 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
                   if (size !== preferences.documentFontSize) onChange({ documentFontSize: size })
                 }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
             </Row>
-            <Row label="显示附件目录" detail="在文件树中显示文档附件文件夹。">
-              <button className="switch" type="button" role="switch" aria-label="显示附件目录" aria-checked={preferences.showAttachmentDirectories}
-                onClick={() => onChange({ showAttachmentDirectories: !preferences.showAttachmentDirectories })} />
-            </Row>
             <Row label="将文件名显示为标题" detail="在 Markdown 和大纲正文顶部显示文件名，双击可重命名。">
               <button className="switch" type="button" role="switch" aria-label="将文件名显示为标题" aria-checked={preferences.showFilenameTitle}
                 onClick={() => onChange({ showFilenameTitle: !preferences.showFilenameTitle })} />
             </Row>
+            <div className="theme-preview"><article className="theme-preview-paper"><h2>写作预览</h2><p>一段包含<strong>重点</strong>和 <code>Markdown</code> 的正文。</p><blockquote>文档保存在本机。</blockquote></article></div>
           </div>
           <h2 className="settings-group-title">Markdown</h2>
           <div className="settings-group">
-            <Row label="文档主题"><Choices value={preferences.documentTheme} choices={ [['classic','标准'], ['paper','纸张'], ['mono','等宽']] }
-              onChange={documentTheme => onChange({ documentTheme })} /></Row>
             <Row label="文档目录位置"><Choices value={preferences.markdownOutline.position} choices={ [['left','左侧'], ['right','右侧']] }
               onChange={position => onChange({ markdownOutline: { ...preferences.markdownOutline, position } })} /></Row>
             <Row label="代码块显示行号">
@@ -190,7 +197,6 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
               <button className="switch" role="switch" aria-label="代码块自动换行" aria-checked={preferences.codeBlocks.wrap}
                 onClick={() => onChange({ codeBlocks: { ...preferences.codeBlocks, wrap: !preferences.codeBlocks.wrap } })} />
             </Row>
-            <div className="theme-preview"><article className="theme-preview-paper"><h2>写作预览</h2><p>一段包含<strong>重点</strong>和 <code>Markdown</code> 的正文。</p><blockquote>文档保存在本机。</blockquote></article></div>
           </div>
           <h2 className="settings-group-title">大纲</h2>
           <div className="settings-group">
@@ -214,130 +220,153 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
                 onClick={() => onChange({ mapOverview: { ...preferences.mapOverview, visible: !preferences.mapOverview.visible } })} />
             </Row>
           </div>
-        </> : <div className="settings-group">
+        </> : <>
           {page === '通用' && <>
-            {platform === 'win32' && <Row label="Markdown 默认打开应用" detail="在 Windows 默认应用设置中，为 .md 文件选择 Ymd。">
-              <button type="button" className="tool-button" onClick={onOpenMarkdownDefaults}>打开系统设置</button>
-            </Row>}
-            <Row label="自动清理空小记" detail="将最近几天的空小记移到系统回收站，保留今天和草稿。">
-              <button className="switch" role="switch" aria-label="自动清理空小记" aria-checked={preferences.journalCleanup}
-                onClick={() => onChange({ journalCleanup: !preferences.journalCleanup })} />
-            </Row>
-            {preferences.journalCleanup && <Row label="空小记清理天数" detail="从昨天往前计算，范围 1–365 天。">
-              <input key={preferences.journalCleanupDays} type="number" className="setting-count" aria-label="空小记清理天数"
-                {...journalCleanupRange} defaultValue={preferences.journalCleanupDays} onKeyDown={event => {
-                  if (event.key === 'Enter') event.currentTarget.blur()
-                }} onBlur={event => {
-                  const input = event.currentTarget
-                  const count = input.valueAsNumber
-                  const days = Number.isFinite(count) ? Math.min(journalCleanupRange.max, Math.max(journalCleanupRange.min, Math.round(count))) : preferences.journalCleanupDays
-                  input.value = String(days)
-                  if (days !== preferences.journalCleanupDays) onChange({ journalCleanupDays: days })
-                }} />
-            </Row>}
-            <Row label="自动保存" detail="停止编辑后自动保存在本机。磁盘版本冲突时保留草稿。">
-              <button className="switch" role="switch" aria-label="自动保存" aria-checked={preferences.autoSave}
-                onClick={() => onChange({ autoSave: !preferences.autoSave })} />
-            </Row>
-            <Row label="自动下载网络图片" detail="关闭后按需加载 Markdown 中的网络图片。">
-              <button className="switch" role="switch" aria-label="自动下载网络图片" aria-checked={preferences.remoteImages}
-                onClick={() => onChange({ remoteImages: !preferences.remoteImages })} />
-            </Row>
-            <Row label="网页搜索" detail="在 Markdown 中选中文字，右键可在浏览器中搜索。">
-              <select aria-label="网页搜索" value={preferences.searchEngine}
-                onChange={event => onChange({ searchEngine: event.target.value as SearchEngine })}>
-                {Object.entries(searchEngines).map(([key, item]) => <option value={key} key={key}>{item.label}</option>)}
-              </select>
-            </Row>
-            <Row label="快捷新建" detail={quickNew || undefined}><button className="tool-button" onClick={() => setPage('快捷键')}>设置快捷键</button></Row>
+            <Group title="文件">
+              {platform === 'win32' && <Row label="Markdown 默认打开应用" detail="在 Windows 默认应用设置中，为 .md 文件选择 Ymd。">
+                <button type="button" className="tool-button" onClick={onOpenMarkdownDefaults}>打开系统设置</button>
+              </Row>}
+              <Row label="自动保存" detail="停止编辑后自动保存在本机。磁盘版本冲突时保留草稿。">
+                <button className="switch" role="switch" aria-label="自动保存" aria-checked={preferences.autoSave}
+                  onClick={() => onChange({ autoSave: !preferences.autoSave })} />
+              </Row>
+            </Group>
+            <Group title="网络与搜索">
+              <Row label="自动下载网络图片" detail="关闭后按需加载 Markdown 中的网络图片。">
+                <button className="switch" role="switch" aria-label="自动下载网络图片" aria-checked={preferences.remoteImages}
+                  onClick={() => onChange({ remoteImages: !preferences.remoteImages })} />
+              </Row>
+              <Row label="网页搜索" detail="在 Markdown 中选中文字，右键可在浏览器中搜索。">
+                <select aria-label="网页搜索" value={preferences.searchEngine}
+                  onChange={event => onChange({ searchEngine: event.target.value as SearchEngine })}>
+                  {Object.entries(searchEngines).map(([key, item]) => <option value={key} key={key}>{item.label}</option>)}
+                </select>
+              </Row>
+            </Group>
+            <Group title="快捷操作">
+              <Row label="快捷新建" detail={quickNew || undefined}><button className="tool-button" onClick={() => setPage('快捷键')}>设置快捷键</button></Row>
+            </Group>
           </>}
           {page === '存储' && <>
-            <Row label="我的文档" detail={library.path}>
-              <div className="setting-actions">
-                <button className="tool-button" onClick={onOpenDirectory}>显示文件夹</button>
-                {preferences.libraryDirectory && <button className="tool-button" onClick={() => onLibraryChange(true)}>恢复默认</button>}
-                <button className="tool-button" onClick={() => onLibraryChange()}>更改位置…</button>
-              </div>
-            </Row>
-            <Row label="附件目录" detail={preferences.attachmentMode === 'fixed' ? preferences.attachmentDirectory : '相对路径以当前文档所在目录为基准。'}>
-              <Choices value={preferences.attachmentMode} choices={ [['relative', '相对路径'], ['fixed', '固定目录']] }
-                onChange={mode => {
-                  if (mode === preferences.attachmentMode) return
-                  if (mode === 'fixed' && !preferences.attachmentDirectory) onStorageChange('attachments')
-                  else onChange({ attachmentMode: mode })
-                }} />
-            </Row>
-            {preferences.attachmentMode === 'relative' ? <Row label="附件文件夹名称" detail="默认为 assets。">
-              <input aria-label="附件文件夹名称" className="setting-folder" key={preferences.attachmentFolder} defaultValue={preferences.attachmentFolder}
-                maxLength={120} onBlur={event => {
-                  const input = event.currentTarget
-                  const name = attachmentFolderName(input.value) ?? preferences.attachmentFolder
-                  input.value = name
-                  if (name !== preferences.attachmentFolder) onChange({ attachmentFolder: name })
-                }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-            </Row> : <Row label="固定附件目录" detail={preferences.attachmentDirectory}>
-              <div className="setting-actions">
-                <button className="tool-button" onClick={() => onOpenStorage('attachments')}>显示文件夹</button>
-                <button className="tool-button" onClick={() => onStorageChange('attachments')}>更改位置…</button>
-              </div>
-            </Row>}
-            <Row label="思维导图贴纸目录" detail={preferences.stickerDirectory ?? defaultStickerDirectory}>
-              <div className="setting-actions">
-                <button className="tool-button" onClick={() => onOpenStorage('stickers')}>显示文件夹</button>
-                {preferences.stickerDirectory && <button className="tool-button" onClick={() => onStorageChange('stickers', true)}>恢复默认</button>}
-                <button className="tool-button" onClick={() => onStorageChange('stickers')}>更改位置…</button>
-              </div>
-            </Row>
-            <Row label="本机文件显示条数" detail="文件和文件夹合计，最多显示 500 条。">
-              <input className="setting-count" type="number" min={1} max={recentFilesLimit} aria-label="本机文件显示条数"
-                key={preferences.recentLimit} defaultValue={preferences.recentLimit}
-                onBlur={event => {
-                  const input = event.currentTarget
-                  const value = input.valueAsNumber
-                  if (!Number.isFinite(value)) { input.value = String(preferences.recentLimit); return }
-                  const recentLimit = Math.min(recentFilesLimit, Math.max(1, Math.round(value)))
-                  input.value = String(recentLimit)
-                  if (recentLimit !== preferences.recentLimit) onChange({ recentLimit })
-                }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-            </Row>
+            <Group title="文档库">
+              <Row label="我的文档" detail={library.path}>
+                <div className="setting-actions">
+                  <button className="tool-button" onClick={onOpenDirectory}>显示文件夹</button>
+                  {preferences.libraryDirectory && <button className="tool-button" onClick={() => onLibraryChange(true)}>恢复默认</button>}
+                  <button className="tool-button" onClick={() => onLibraryChange()}>更改位置…</button>
+                </div>
+              </Row>
+              <Row label="本机文件显示条数" detail="文件和文件夹合计，最多显示 500 条。">
+                <input className="setting-count" type="number" min={1} max={recentFilesLimit} aria-label="本机文件显示条数"
+                  key={preferences.recentLimit} defaultValue={preferences.recentLimit}
+                  onBlur={event => {
+                    const input = event.currentTarget
+                    const value = input.valueAsNumber
+                    if (!Number.isFinite(value)) { input.value = String(preferences.recentLimit); return }
+                    const recentLimit = Math.min(recentFilesLimit, Math.max(1, Math.round(value)))
+                    input.value = String(recentLimit)
+                    if (recentLimit !== preferences.recentLimit) onChange({ recentLimit })
+                  }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+              </Row>
+            </Group>
+            <Group title="附件">
+              <Row label="显示附件目录" detail="在文件树中显示文档附件文件夹。">
+                <button className="switch" type="button" role="switch" aria-label="显示附件目录" aria-checked={preferences.showAttachmentDirectories}
+                  onClick={() => onChange({ showAttachmentDirectories: !preferences.showAttachmentDirectories })} />
+              </Row>
+              <Row label="附件目录" detail={preferences.attachmentMode === 'fixed' ? preferences.attachmentDirectory : '相对路径以当前文档所在目录为基准。'}>
+                <Choices value={preferences.attachmentMode} choices={ [['relative', '相对路径'], ['fixed', '固定目录']] }
+                  onChange={mode => {
+                    if (mode === preferences.attachmentMode) return
+                    if (mode === 'fixed' && !preferences.attachmentDirectory) onStorageChange('attachments')
+                    else onChange({ attachmentMode: mode })
+                  }} />
+              </Row>
+              {preferences.attachmentMode === 'relative' ? <Row label="附件文件夹名称" detail="默认为 assets。">
+                <input aria-label="附件文件夹名称" className="setting-folder" key={preferences.attachmentFolder} defaultValue={preferences.attachmentFolder}
+                  maxLength={120} onBlur={event => {
+                    const input = event.currentTarget
+                    const name = attachmentFolderName(input.value) ?? preferences.attachmentFolder
+                    input.value = name
+                    if (name !== preferences.attachmentFolder) onChange({ attachmentFolder: name })
+                  }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+              </Row> : <Row label="固定附件目录" detail={preferences.attachmentDirectory}>
+                <div className="setting-actions">
+                  <button className="tool-button" onClick={() => onOpenStorage('attachments')}>显示文件夹</button>
+                  <button className="tool-button" onClick={() => onStorageChange('attachments')}>更改位置…</button>
+                </div>
+              </Row>}
+            </Group>
+            <Group title="思维导图">
+              <Row label="思维导图贴纸目录" detail={preferences.stickerDirectory ?? defaultStickerDirectory}>
+                <div className="setting-actions">
+                  <button className="tool-button" onClick={() => onOpenStorage('stickers')}>显示文件夹</button>
+                  {preferences.stickerDirectory && <button className="tool-button" onClick={() => onStorageChange('stickers', true)}>恢复默认</button>}
+                  <button className="tool-button" onClick={() => onStorageChange('stickers')}>更改位置…</button>
+                </div>
+              </Row>
+            </Group>
+            <Group title="每日小记">
+              <Row label="自动清理空小记" detail="将最近几天的空小记移到系统回收站，保留今天和草稿。">
+                <button className="switch" role="switch" aria-label="自动清理空小记" aria-checked={preferences.journalCleanup}
+                  onClick={() => onChange({ journalCleanup: !preferences.journalCleanup })} />
+              </Row>
+              {preferences.journalCleanup && <Row label="空小记清理天数" detail="从昨天往前计算，范围 1–365 天。">
+                <input key={preferences.journalCleanupDays} type="number" className="setting-count" aria-label="空小记清理天数"
+                  {...journalCleanupRange} defaultValue={preferences.journalCleanupDays} onKeyDown={event => {
+                    if (event.key === 'Enter') event.currentTarget.blur()
+                  }} onBlur={event => {
+                    const input = event.currentTarget
+                    const count = input.valueAsNumber
+                    const days = Number.isFinite(count) ? Math.min(journalCleanupRange.max, Math.max(journalCleanupRange.min, Math.round(count))) : preferences.journalCleanupDays
+                    input.value = String(days)
+                    if (days !== preferences.journalCleanupDays) onChange({ journalCleanupDays: days })
+                  }} />
+              </Row>}
+            </Group>
           </>}
           {page === '应用更新' && <>
-            <Row label="软件更新" detail={updateProgress?.state === 'ready' ? release?.update?.version + ' 已下载'
-              : installing ? '正在准备安装…' : release?.update ? '可下载 ' + release.update.version
-              : release ? '已是当前发布渠道的最新版本。' : undefined}>
-              <div className="setting-actions">
-                <button className="tool-button" disabled={checking || downloading || installing} onClick={onCheckUpdates}>{checking ? '正在检查…' : '检查更新'}</button>
-                {release?.update?.canDownload && !downloading && !installing &&
-                  (updateProgress?.state === 'ready'
-                    ? <button className="tool-button" onClick={onInstallUpdate}>重启并安装</button>
-                    : <button className="tool-button" onClick={onDownloadUpdate}>{updateProgress?.state === 'error' ? '重新下载' : '下载更新'}</button>)}
-                {release?.update && <button className="tool-button" onClick={() => onOpenRelease(release.update!.url)}>打开发布页</button>}
-              </div>
-            </Row>
-            {updateProgress?.state === 'downloading' && <div className="update-progress">
-              <progress aria-label="更新下载进度" max={updateProgress.total} value={updateProgress.received} />
-              <span>{Math.floor(100 * updateProgress.received / updateProgress.total)}%</span>
-            </div>}
-            {updateProgress?.state === 'error' && <p className="update-progress" role="alert">{updateProgress.message}</p>}
-            <Row label="自动检查更新" detail="启动时检查 GitHub 发布版本，运行期间每小时检查一次。">
-              <button className="switch" role="switch" aria-label="自动检查更新" aria-checked={preferences.autoCheckUpdates}
-                onClick={() => onChange({ autoCheckUpdates: !preferences.autoCheckUpdates, ...(preferences.autoCheckUpdates ? { autoDownloadUpdates: false } : {}) })} />
-            </Row>
-            <Row label="自动下载更新" detail="发现新版本后在后台下载，保存文档后可重启安装。">
-              <button className="switch" role="switch" aria-label="自动下载更新" aria-checked={preferences.autoDownloadUpdates}
-                onClick={() => onChange({ autoDownloadUpdates: !preferences.autoDownloadUpdates,
-                  ...(!preferences.autoDownloadUpdates ? { autoCheckUpdates: true } : {}) })} />
-            </Row>
-            {(!query || matches(query, '应用更新 更新代理 HTTP 网络 代理地址')) &&
-              <UpdateProxySettings proxy={updateProxy} save={onSaveUpdateProxy} disabled={checking || downloading || installing} />}
+            <Group title="版本状态">
+              <Row label="软件更新" detail={updateProgress?.state === 'ready' ? release?.update?.version + ' 已下载'
+                : installing ? '正在准备安装…' : release?.update ? '可下载 ' + release.update.version
+                : release ? '已是当前发布渠道的最新版本。' : undefined}>
+                <div className="setting-actions">
+                  <button className="tool-button" disabled={checking || downloading || installing} onClick={onCheckUpdates}>{checking ? '正在检查…' : '检查更新'}</button>
+                  {release?.update?.canDownload && !downloading && !installing &&
+                    (updateProgress?.state === 'ready'
+                      ? <button className="tool-button" onClick={onInstallUpdate}>重启并安装</button>
+                      : <button className="tool-button" onClick={onDownloadUpdate}>{updateProgress?.state === 'error' ? '重新下载' : '下载更新'}</button>)}
+                  {release?.update && <button className="tool-button" onClick={() => onOpenRelease(release.update!.url)}>打开发布页</button>}
+                </div>
+              </Row>
+              {updateProgress?.state === 'downloading' && <div className="update-progress">
+                <progress aria-label="更新下载进度" max={updateProgress.total} value={updateProgress.received} />
+                <span>{Math.floor(100 * updateProgress.received / updateProgress.total)}%</span>
+              </div>}
+              {updateProgress?.state === 'error' && <p className="update-progress" role="alert">{updateProgress.message}</p>}
+            </Group>
+            <Group title="自动更新">
+              <Row label="自动检查更新" detail="启动时检查 GitHub 发布版本，运行期间每小时检查一次。">
+                <button className="switch" role="switch" aria-label="自动检查更新" aria-checked={preferences.autoCheckUpdates}
+                  onClick={() => onChange({ autoCheckUpdates: !preferences.autoCheckUpdates, ...(preferences.autoCheckUpdates ? { autoDownloadUpdates: false } : {}) })} />
+              </Row>
+              <Row label="自动下载更新" detail="发现新版本后在后台下载，保存文档后可重启安装。">
+                <button className="switch" role="switch" aria-label="自动下载更新" aria-checked={preferences.autoDownloadUpdates}
+                  onClick={() => onChange({ autoDownloadUpdates: !preferences.autoDownloadUpdates,
+                    ...(!preferences.autoDownloadUpdates ? { autoCheckUpdates: true } : {}) })} />
+              </Row>
+            </Group>
+            {(!query || matches(query, '应用更新 更新代理 HTTP 网络 代理地址')) && <Group title="更新代理">
+              <UpdateProxySettings proxy={updateProxy} save={onSaveUpdateProxy} disabled={checking || downloading || installing} />
+            </Group>}
           </>}
-          {page === '关于' && <>
+          {page === '关于' && <Group title="应用信息">
             <Row label="Ymd" detail={version ? '当前版本 ' + version : '本地 Markdown 与 Excalidraw 编辑器。'} />
             <Row label="源代码"><div className="setting-actions">
               <button className="tool-button" onClick={() => onOpenRelease('https://github.com/junyi-deep/Ymd')}>在 GitHub 查看</button>
             </div></Row>
-          </>}
-        </div>}</>}
+          </Group>}
+        </>}</>}
           </section>
         </SettingSearch.Provider>)}
         {query && <p className="settings-search-empty" role="status">没有找到匹配的设置。</p>}

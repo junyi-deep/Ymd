@@ -35,6 +35,16 @@ export function selectedBranches(blocks: Block[], ids: Set<string>): Block[] {
   return blocks.flatMap(block => ids.has(block.id) ? [block] : selectedBranches(block.children, ids))
 }
 
+export function selectedTextBranches(blocks: Block[], ranges: readonly OutlineCaret[]): Block[] {
+  const byId = new Map(ranges.map(range => [range.id, range]))
+  const collect = (nodes: Block[]): Block[] => nodes.flatMap(node => {
+    const children = collect(node.children)
+    const range = byId.get(node.id)
+    return range ? [{ ...node, text: node.text.slice(range.start, range.end), children }] : children
+  })
+  return collect(blocks)
+}
+
 export function editBlockText(blocks: Block[], id: string, text: string): Block[] | undefined {
   for (const [index, block] of blocks.entries()) {
     const children = block.id === id ? undefined : editBlockText(block.children, id, text)
@@ -62,8 +72,6 @@ export function moveBranches(blocks: Block[], ids: Set<string>, target: OutlineD
   if (!found) return false
   const destination = found.siblings[found.index]
   const siblings = target.position === 'child' ? destination.children : found.siblings
-  const marker = siblings[0]?.marker ?? destination.marker
-  for (const block of branches) block.marker = marker
   if (target.position === 'child') siblings.unshift(...branches)
   else siblings.splice(found.index + Number(target.position === 'after'), 0, ...branches)
   return true

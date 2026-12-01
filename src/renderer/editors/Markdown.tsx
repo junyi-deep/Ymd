@@ -151,7 +151,8 @@ function liveMarkdown(view: EditorView, path: string, loadRemote: boolean,
         }
         return false
       }
-      if ((name === 'Link' || name === 'Autolink') && !(preview.focused && visible(from, to))) {
+      if ((name === 'Link' || name === 'Autolink') && !(preview.focused && !state.readOnly &&
+          preview.selection.ranges.some(range => range.from < to && range.to > from))) {
         const marks = node.node.getChildren('LinkMark')
         const labelFrom = marks[0]?.to ?? from
         const labelTo = marks[1]?.from ?? to
@@ -238,7 +239,8 @@ const live = (path: string, loadRemote: boolean) => ViewPlugin.fromClass(class {
   }
 
   update(update: ViewUpdate) {
-    if (update.docChanged || update.transactions.some(tr => tr.selection && !tr.isUserEvent('select.pointer'))) this.preview = undefined
+    if (update.docChanged || update.focusChanged && !update.view.hasFocus ||
+        update.transactions.some(tr => tr.selection && !tr.isUserEvent('select.pointer'))) this.preview = undefined
     if (update.startState.readOnly !== update.state.readOnly || update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged ||
       syntaxTree(update.startState) !== syntaxTree(update.state) ||
       update.transactions.some(tr => tr.effects.some(effect => effect.is(refreshPreview)))) {
@@ -680,7 +682,10 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
     { label: '文档信息', icon: <Info size={16} />, separator: true, run: () => setInfo(true) },
     { label: '源码模式', icon: <Code2 size={16} />, separator: true, selected: source, run: () => { setSource(!source); view.current?.focus() } },
     { label: '更多', icon: <MoreHorizontal size={16} />, children: [
-      { label: reading ? '编辑模式' : '阅读模式', icon: <Eye size={16} />, run: () => setReading(!reading) },
+      { label: reading ? '编辑模式' : '阅读模式', icon: <Eye size={16} />, run: () => {
+        if (!reading) setSource(false)
+        setReading(!reading)
+      } },
       { label: '插入 Mermaid 图', icon: <ListTree size={16} />, disabled: reading, run: () => { if (view.current) { insertMermaid(view.current); view.current.focus() } } },
       { label: '插入 PlantUML 图', icon: <ListTree size={16} />, disabled: reading, run: () => { if (view.current) { insertPlantUml(view.current); view.current.focus() } } },
       { label: '插入脚注', disabled: reading, run: () => { if (view.current) { insertFootnote(view.current); view.current.focus() } } },

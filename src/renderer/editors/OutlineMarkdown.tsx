@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useRef } from 'react'
+import { parser as markdownParser } from '@lezer/markdown'
 import { Marked, marked, type Links } from 'marked'
 import { markdownBody } from './markdownExtras'
 import { sanitizeMarkdownHtml } from './markdownHtml'
@@ -42,8 +43,33 @@ export function outlineReferences(text: string) {
   return text.includes(']:') ? JSON.stringify(marked.lexer(markdownBody(text)).links) : ''
 }
 
-export const OutlineMarkdown = memo(function OutlineMarkdown({ text, path, remoteImages, links, className, block }: {
-  text: string; path: string; remoteImages: boolean; links?: Links; className?: string; block?: boolean
+function highlightMatch(output: DocumentFragment, source: string, { from, to }: { from: number; to: number }) {
+  const text = source.slice(from, to)
+  if (!text) return false
+  if (source.indexOf(text) !== from || source.lastIndexOf(text) !== from) {
+    let node = markdownParser.parse(source).resolveInner(from, 1)
+    while (node.name !== 'Link' && node.parent) node = node.parent
+    const [open, close] = node.getChildren('LinkMark')
+    if (node.name !== 'Link' || !open || !close || from < open.to || to > close.from) return false
+  }
+  const iterator = document.createTreeWalker(output, NodeFilter.SHOW_TEXT)
+  let hit: { node: Text; offset: number } | undefined
+  for (let node = iterator.nextNode() as Text | null; node; node = iterator.nextNode() as Text | null) {
+    const offset = node.data.indexOf(text)
+    if (offset < 0) continue
+    if (hit || node.data.lastIndexOf(text) !== offset) return false
+    hit = { node, offset }
+  }
+  if (!hit) return false
+  const range = document.createRange()
+  range.setStart(hit.node, hit.offset)
+  range.setEnd(hit.node, hit.offset + text.length)
+  range.surroundContents(document.createElement('mark'))
+  return true
+}
+
+export const OutlineMarkdown = memo(function OutlineMarkdown({ text, path, remoteImages, links, className, block, match }: {
+  text: string; path: string; remoteImages: boolean; links?: Links; className?: string; block?: boolean; match?: { from: number; to: number }
 }) {
   const root = useRef<HTMLDivElement>(null)
 
@@ -102,6 +128,12 @@ export const OutlineMarkdown = memo(function OutlineMarkdown({ text, path, remot
       template.innerHTML = source ? sanitizeMarkdownHtml(parser.parser(lexer.lex(source))) : '&nbsp;'
       const output = template.content
       compactMarkdownLinks(output)
+      if (match && !highlightMatch(output, markdown, match)) {
+        const mark = document.createElement('mark')
+        mark.textContent = markdown.slice(match.from, match.to)
+        view.replaceChildren(markdown.slice(0, match.from), mark, markdown.slice(match.to))
+        return
+      }
       for (const table of output.querySelectorAll('table')) {
         const viewport = document.createElement('div')
         viewport.className = 'outline-table-scroll'
@@ -129,10 +161,10 @@ export const OutlineMarkdown = memo(function OutlineMarkdown({ text, path, remot
       }
       view.replaceChildren(output)
     }
-    const cancelPreview = scroll && !view.hasChildNodes() ? deferPreview(scroll, view, populate) : undefined
+    const cancelPreview = scroll && !match && !view.hasChildNodes() ? deferPreview(scroll, view, populate) : undefined
     if (!cancelPreview) populate()
     return () => { cancelPreview?.(); cancelDiagrams.forEach(cancel => cancel()) }
-  }, [text, path, remoteImages, links, block])
+  }, [text, path, remoteImages, links, block, match])
 
-  return <div ref={root} className={className} />
+  return <div ref={root} className={[className, match && 'outline-find-source'].filter(Boolean).join(' ') || undefined} />
 })
