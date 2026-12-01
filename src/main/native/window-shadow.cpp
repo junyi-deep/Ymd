@@ -30,7 +30,8 @@ struct WindowShadow {
     bool drawn = false;
 
     if (previous && bits) {
-      PaintWindowShadow(static_cast<uint32_t*>(bits), size.cx, size.cy, radius, spread, blur, color);
+      // Fade outward from the frame so bright content behind it cannot show through a gap.
+      PaintWindowShadow(static_cast<uint32_t*>(bits), size.cx, size.cy, radius, spread, blur, color, /*fadeInnerEdge=*/false);
       POINT origin{};
       BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
       drawn = UpdateLayeredWindow(window, nullptr, &position, &size, dc, &origin, 0, &blend, ULW_ALPHA);
