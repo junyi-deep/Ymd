@@ -2,7 +2,7 @@ import { EditorState, Facet, StateField, type Range } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
-import type { CodeBlockPreferences } from '../../shared/contracts'
+import { defaultPreferences, type CodeBlockPreferences } from '../../shared/contracts'
 import { Pencil, Trash2 } from 'lucide-react'
 import { CodePreview } from './markdownCodePreview'
 import { codeButton, codeDisplayButtons, copyCodeButton } from './codeToolbar'
@@ -102,7 +102,7 @@ class CodeEditToolbar extends WidgetType {
 }
 
 export const codeBlockPreferences = Facet.define<CodeBlockPreferences, CodeBlockPreferences>({
-  combine: values => values[0] ?? { lineNumbers: false, wrap: false },
+  combine: values => values[0] ?? defaultPreferences.codeBlocks,
 })
 
 function previews(state: EditorState, atOpening: boolean): DecorationSet {

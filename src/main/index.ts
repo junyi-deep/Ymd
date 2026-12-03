@@ -69,7 +69,9 @@ const macVibrancy = 'hud'
 let preferenceWrite: Promise<unknown> = Promise.resolve()
 let appBindings = shortcutsFor('app', preferences.shortcuts, process.platform)
 
-function normalizePreferences(value: (Omit<Partial<Preferences>, 'journalCleanup'> & { solidBackground?: boolean; journalCleanup?: boolean | string }) | null): Preferences {
+function normalizePreferences(value: (Omit<Partial<Preferences>, 'journalCleanup'> & {
+  solidBackground?: boolean; journalCleanup?: boolean | string; outlineCodeLineNumbers?: boolean
+}) | null): Preferences {
   const transparency = value?.windowTransparency
   const width = (raw: unknown, { min, max }: { min: number; max: number }) =>
     typeof raw === 'number' && Number.isFinite(raw) ? Math.min(max, Math.max(min, Math.round(raw))) : undefined
@@ -139,8 +141,11 @@ function normalizePreferences(value: (Omit<Partial<Preferences>, 'journalCleanup
       compact: typeof map?.compact === 'boolean' ? map.compact : undefined,
       colored: typeof map?.colored === 'boolean' ? map.colored : undefined,
     },
-    codeBlocks: { lineNumbers: value?.codeBlocks?.lineNumbers === true, wrap: value?.codeBlocks?.wrap === true },
-    outlineCodeLineNumbers: value?.outlineCodeLineNumbers === true,
+    codeBlocks: {
+      lineNumbers: value?.codeBlocks?.lineNumbers === true || value?.outlineCodeLineNumbers === true,
+      wrap: value?.codeBlocks?.wrap === true,
+      limitHeight: value?.codeBlocks?.limitHeight !== false,
+    },
     animations: value?.animations !== false,
     documentTheme: value?.documentTheme === 'paper' || value?.documentTheme === 'mono' ? value.documentTheme : 'classic',
     autoSave: value?.autoSave !== false,

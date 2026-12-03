@@ -185,14 +185,20 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
             </Row>
             <div className="theme-preview"><article className="theme-preview-paper"><h2>写作预览</h2><p>一段包含<strong>重点</strong>和 <code>Markdown</code> 的正文。</p><blockquote>文档保存在本机。</blockquote></article></div>
           </div>
+          <Group title="编辑模式 · 公共">
+            <Row label="代码块显示行号" detail="适用于 Markdown 和大纲。">
+              <button className="switch" role="switch" aria-label="代码块显示行号" aria-checked={preferences.codeBlocks.lineNumbers}
+                onClick={() => onChange({ codeBlocks: { ...preferences.codeBlocks, lineNumbers: !preferences.codeBlocks.lineNumbers } })} />
+            </Row>
+            <Row label="限制代码卡片高度" detail="关闭后，Markdown 和大纲的代码卡片会展开全部代码行。">
+              <button className="switch" role="switch" aria-label="限制代码卡片高度" aria-checked={preferences.codeBlocks.limitHeight}
+                onClick={() => onChange({ codeBlocks: { ...preferences.codeBlocks, limitHeight: !preferences.codeBlocks.limitHeight } })} />
+            </Row>
+          </Group>
           <h2 className="settings-group-title">Markdown</h2>
           <div className="settings-group">
             <Row label="文档目录位置"><Choices value={preferences.markdownOutline.position} choices={ [['left','左侧'], ['right','右侧']] }
               onChange={position => onChange({ markdownOutline: { ...preferences.markdownOutline, position } })} /></Row>
-            <Row label="代码块显示行号">
-              <button className="switch" role="switch" aria-label="代码块显示行号" aria-checked={preferences.codeBlocks.lineNumbers}
-                onClick={() => onChange({ codeBlocks: { ...preferences.codeBlocks, lineNumbers: !preferences.codeBlocks.lineNumbers } })} />
-            </Row>
             <Row label="代码块自动换行">
               <button className="switch" role="switch" aria-label="代码块自动换行" aria-checked={preferences.codeBlocks.wrap}
                 onClick={() => onChange({ codeBlocks: { ...preferences.codeBlocks, wrap: !preferences.codeBlocks.wrap } })} />
@@ -200,10 +206,6 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
           </div>
           <h2 className="settings-group-title">大纲</h2>
           <div className="settings-group">
-            <Row label="大纲代码块显示行号">
-              <button className="switch" type="button" role="switch" aria-label="大纲代码块显示行号" aria-checked={preferences.outlineCodeLineNumbers}
-                onClick={() => onChange({ outlineCodeLineNumbers: !preferences.outlineCodeLineNumbers })} />
-            </Row>
             <Row label="大纲页宽"><Choices value={preferences.outlinePageWidth} choices={markdownPageWidths}
               onChange={outlinePageWidth => onChange({ outlinePageWidth })} /></Row>
             <Row label="展开文档正文">

@@ -14,7 +14,7 @@ const journals = path.join(profile, '.ymd', 'journals')
 mkdirSync(path.join(documents, 'Folder'), { recursive: true })
 mkdirSync(journals)
 const preferencesFile = path.join(profile, 'preferences.json')
-writeFileSync(preferencesFile, '{"autoCheckUpdates":false,"autoSave":false}')
+writeFileSync(preferencesFile, '{"autoCheckUpdates":false,"autoSave":false,"codeBlocks":{"lineNumbers":false},"outlineCodeLineNumbers":true}')
 const day = (age, contents) => {
   const date = new Date()
   date.setDate(date.getDate() - age)
@@ -33,6 +33,10 @@ writeFileSync(path.join(documents, 'Folder', 'Link and code.md'), [
 ].join('\n'))
 const emptyFile = path.join(documents, 'Empty.md')
 writeFileSync(emptyFile, '')
+const codeFile = path.join(documents, 'Long code.md')
+const code = Array.from({ length: 120 }, (_, index) => 'code line ' + (index + 1))
+const codeBlock = ['1. ```text', ...code.map(line => '   ' + line), '   ```', '   - Keep child'].join('\n')
+writeFileSync(codeFile, codeBlock + '\n2. Keep sibling')
 
 async function check(window) {
   const { webContents: web } = window
@@ -56,8 +60,8 @@ async function check(window) {
     await wait(() => run(`Boolean(${item})`), label)
     await run(item + '.click()')
   }
-  const key = (key, mod = false) => run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)},
-    bubbles: true, cancelable: true, ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: ${mod} }))`)
+  const key = (key, mod = false, shiftKey = false) => run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)},
+    bubbles: true, cancelable: true, shiftKey: ${shiftKey}, ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: ${mod} }))`)
   const input = (selector, text) => run(`(() => {
     const input = ${query(selector)}
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, ${JSON.stringify(text)})
@@ -159,6 +163,79 @@ async function check(window) {
   await wait(() => run("document.querySelector('.smm-richtext-node-wrap pre code')?.textContent.includes('const answer = 42')"), 'Mind map renders an intact fenced code block')
   assert.deepEqual((await run('Array.from(document.querySelectorAll(".smm-richtext-node-wrap a"), link => link.textContent)')).sort(), ['Readable label', 'xxx', 'example.com'].sort())
 
+  await click('.tree-row[title="Long code.md"]')
+  await wait(() => has('.document-name[aria-label="重命名 Long code.md"]'), 'The long code fixture is active')
+  await click('.mode-switch [aria-label="大纲"]')
+  const outlineCode = '.outline-code-card > pre.md-code-body'
+  const targetLine = outlineCode + ' [data-line="80"]'
+  await wait(() => has(targetLine), 'The legacy outline line-number setting applies to the code preview')
+  const scrolls = selector => run(`(() => {
+    const element = ${query(selector)}
+    return element && element.scrollHeight > element.clientHeight + 1
+  })()`)
+  assert.equal(await scrolls(outlineCode), true)
+  await run(`(() => {
+    const line = ${query(targetLine)}
+    line.scrollIntoView({ block: 'center' })
+    const range = document.createRange()
+    range.setStart(line.firstChild, 4)
+    range.collapse(true)
+    const rect = range.getBoundingClientRect()
+    line.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: rect.x, clientY: rect.y + rect.height / 2 }))
+  })()`)
+  const codeCaret = () => run(`(() => {
+    const view = document.querySelector('.outline-code-edit .cm-content')?.cmTile.root.view
+    if (!view) return
+    const position = view.state.selection.main.head
+    const line = view.state.doc.lineAt(position)
+    const caret = view.coordsAtPos(position)
+    const scroller = view.scrollDOM.getBoundingClientRect()
+    return { line: line.number, column: position - line.from, visible: !!caret && caret.top >= scroller.top && caret.bottom <= scroller.bottom }
+  })()`)
+  await wait(async () => (await codeCaret())?.visible, 'The clicked code line scrolls into view in the editor')
+  assert.deepEqual(await codeCaret(), { line: 80, column: 4, visible: true })
+  await key('Enter', false, true)
+  const siblingInput = '.outline-editor textarea:focus'
+  await wait(() => has(siblingInput), 'Shift+Enter focuses a new outline node')
+  assert.equal(await run(`document.activeElement.closest('li').previousElementSibling.querySelector('.outline-code-card').tagName`), 'FIGURE')
+  await key('z', true)
+  await wait(async () => (await codeCaret())?.visible, 'Undo restores the code caret')
+  assert.deepEqual(await codeCaret(), { line: 80, column: 4, visible: true })
+  await key('Enter', false, true)
+  await wait(() => has(siblingInput), 'Shift+Enter creates the sibling again')
+  await input(siblingInput, 'Continue here')
+  web.send('ymd:command', 'save')
+  await wait(() => readFileSync(codeFile, 'utf8') === codeBlock + '\n2. Continue here\n2. Keep sibling',
+    'Saving preserves the code and its child, with the new node before the existing sibling')
+
+  await click('.sidebar-footer')
+  await wait(() => has('input[aria-label="搜索设置"]'), 'Settings opened for the code preferences')
+  await input('input[aria-label="搜索设置"]', '代码')
+  const cap = '[role="switch"][aria-label="限制代码卡片高度"]'
+  const numbers = '[role="switch"][aria-label="代码块显示行号"]'
+  await wait(() => has(cap), 'The shared height setting is available')
+  assert.equal(await run(`${query(cap)}.getAttribute('aria-checked')`), 'true')
+  assert.equal(await run(`${query(numbers)}.getAttribute('aria-checked')`), 'true')
+  await click(cap)
+  await click(numbers)
+  await wait(() => {
+    const saved = JSON.parse(readFileSync(preferencesFile, 'utf8'))
+    return saved.codeBlocks.limitHeight === false && saved.codeBlocks.lineNumbers === false && !Object.hasOwn(saved, 'outlineCodeLineNumbers')
+  }, 'The shared code preferences are persisted and the legacy flag is retired')
+  await click('.sidebar-footer')
+  await wait(() => has(outlineCode), 'The outline code preview returns from settings')
+  assert.equal(await scrolls(outlineCode), false)
+  assert.equal(await has(targetLine), false)
+  await click('.outline-code-card button[aria-label="编辑代码块"]')
+  await wait(() => has('.outline-code-edit .cm-scroller'), 'The expanded card opens for editing')
+  assert.equal(await scrolls('.outline-code-edit .cm-scroller'), false)
+  assert.equal(await has('.outline-code-edit .cm-lineNumbers'), false)
+  await click('.mode-switch [aria-label="Markdown"]')
+  const markdownCode = '.markdown-surface .md-code-preview > pre.md-code-body'
+  await wait(() => has(markdownCode), 'The Markdown code card uses the shared settings')
+  assert.equal(await scrolls(markdownCode), false)
+  assert.equal(await has(markdownCode + ' .md-code-line'), false)
+
   await click('.tree-row[title="Empty.md"]')
   await wait(() => has('.document-name[aria-label="重命名 Empty.md"]'), 'The empty fixture is active')
   await click('.mode-switch [aria-label="大纲"]')
@@ -201,7 +278,7 @@ async function check(window) {
   await input('input[aria-label="搜索设置"]', '空小记')
   assert.equal(await run(`${query('[aria-label="自动清理空小记"]')}.closest('.settings-page').querySelector('h1').textContent`), '存储')
   assert.equal(await run(`${query('[aria-label="自动清理空小记"]')}.closest('.settings-group').previousElementSibling.textContent`), '每日小记')
-  console.log('Verified journal settings and width, outline depth, clipboard, links, ordered lists, mind map code and folder collapse on ' + process.platform)
+  console.log('Verified journal settings, outline editing and code-card shortcuts, scrolling and shared display settings on ' + process.platform)
 }
 
 const timeout = setTimeout(() => app.exit(1), 50000)

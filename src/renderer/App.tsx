@@ -993,7 +993,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
               find={find} findHost={findHost}
               filenameTitle={filenameTitle} platform={platform} followLink={href => followDocumentLink(active.path, href)} remoteImages={preferences.remoteImages} sessions={outlineSessions.current} onChange={edit}
               width={preferences.outlinePageWidth} embedded={viewingJournal}
-              codeOptions={{ lineNumbers: preferences.outlineCodeLineNumbers, wrap: preferences.codeBlocks.wrap }}
+              codeOptions={preferences.codeBlocks}
               editRemainderLine={line => {
                 setJump({ path: active.path, line, id: Date.now() })
                 sessions.setMode(active.path, 'markdown')

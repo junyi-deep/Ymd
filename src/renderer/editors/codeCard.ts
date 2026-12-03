@@ -87,6 +87,15 @@ export function createCodeLanguagePicker(info: string, update: (value: string) =
   return field
 }
 
+export function codePrefixAtPoint(content: HTMLElement, x: number, y: number) {
+  const hit = document.caretRangeFromPoint(x, y)
+  if (!hit || !content.contains(hit.startContainer)) return
+  const prefix = hit.cloneRange()
+  prefix.selectNodeContents(content)
+  prefix.setEnd(hit.startContainer, hit.startOffset)
+  return prefix.toString()
+}
+
 export function paintCode(content: HTMLElement, code: string, language: string, lineNumbers: boolean, measured?: () => void) {
   let current = true
   const match = findCodeLanguage(language)

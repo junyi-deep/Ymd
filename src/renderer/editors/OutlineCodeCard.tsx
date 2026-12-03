@@ -5,7 +5,7 @@ import { defaultKeymap } from '@codemirror/commands'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { syntaxHighlighting } from '@codemirror/language'
 import { classHighlighter } from '@lezer/highlight'
-import { createCodeLanguagePicker, findCodeLanguage, paintCode } from './codeCard'
+import { codePrefixAtPoint, createCodeLanguagePicker, findCodeLanguage, paintCode } from './codeCard'
 import { mountBlockPreview } from './markdownPreviewMedia'
 import { diagramKind } from './renderDiagram'
 import { codeDisplayControls, type CodeDisplayOption } from './codeToolbar'
@@ -16,11 +16,12 @@ import type { OutlineCode } from './outlineCode'
 const external = Annotation.define<boolean>()
 
 export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, request, start, stop, change, rememberCaret, clearRequest,
-  remove }: {
+  insertSibling, remove }: {
   fence: OutlineCode; raw: string; editing: boolean; options: CodeBlockPreferences; request?: OutlineCaret
   toggleDisplay: (option: CodeDisplayOption) => void
   start: (offset: number) => void
   stop: () => void
+  insertSibling: () => void
   change: (text: string, previous: number, previousEnd: number, next: number, coalesce: boolean) => void
   rememberCaret: (start: number, end: number) => void
   clearRequest: () => void
@@ -35,8 +36,8 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
   const editor = useRef<EditorView | null>(null)
   const langExtension = useRef(new Compartment())
   const displayExtension = useRef(new Compartment())
-  const current = useRef({ fence, change, rememberCaret, start })
-  current.current = { fence, change, rememberCaret, start }
+  const current = useRef({ fence, change, rememberCaret, start, insertSibling })
+  current.current = { fence, change, rememberCaret, start, insertSibling }
   const live = editing && !source
   const diagram = fence.code.trim() ? diagramKind(fence.info) : undefined
 
@@ -83,7 +84,10 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
       extensions: [
         langExtension.current.of([]), displayExtension.current.of([]), syntaxHighlighting(classHighlighter),
         EditorView.contentAttributes.of({ 'aria-label': '编辑大纲代码', spellcheck: 'false' }),
-        keymap.of(defaultKeymap),
+        keymap.of([{ key: 'Shift-Enter', run: () => {
+          current.current.insertSibling()
+          return true
+        } }, ...defaultKeymap]),
         EditorView.updateListener.of(update => {
           const state = current.current
           if (update.transactions.some(transaction => transaction.annotation(external))) return
@@ -112,7 +116,7 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
       head: Math.min(fence.code.length, Math.max(0, request.end - fence.offset)),
     } : undefined
     const changes = view.state.doc.toString() !== fence.code ? { from: 0, to: view.state.doc.length, insert: fence.code } : undefined
-    if (selection || changes) view.dispatch({ changes, selection, annotations: external.of(true) })
+    if (selection || changes) view.dispatch({ changes, selection, scrollIntoView: !!selection, annotations: external.of(true) })
     if (selection) {
       current.current.rememberCaret(fence.offset + selection.anchor, fence.offset + selection.head)
       view.focus()
@@ -142,7 +146,7 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
     return () => window.clearTimeout(timeout)
   }, [copied])
 
-  return <figure className="md-code-preview outline-code-card" data-wrap={options.wrap} onBlur={event => {
+  return <figure className="md-code-preview outline-code-card" data-wrap={options.wrap} data-limit-height={options.limitHeight} onBlur={event => {
     if (editing && !event.currentTarget.contains(event.relatedTarget)) stop()
   }}>
     <div className="md-code-header">
@@ -180,7 +184,9 @@ export function OutlineCodeCard({ fence, raw, editing, options, toggleDisplay, r
           onClick={event => {
             const selection = document.getSelection()
             if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
-            start(fence.offset + fence.code.length)
+            const content = preview.current
+            const prefix = content && codePrefixAtPoint(content, event.clientX, event.clientY)
+            start(fence.offset + (prefix?.length ?? fence.code.length))
           }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); start(fence.offset + fence.code.length) } }}>
           <code ref={preview} />
         </pre>}

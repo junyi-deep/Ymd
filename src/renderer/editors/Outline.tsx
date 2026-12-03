@@ -331,6 +331,18 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     }, { after: cursor(insert.id, text.length) }) && scope === block.id) setBranch(undefined, false)
   }
 
+  function insertAfterCodeBlock(block: Block) {
+    const next = structuredClone(session.blocks)
+    const found = locateBlock(next, block.id)
+    if (!found) return
+    const { siblings, index, parent } = found
+    const ordinal = orderedMarkers(siblings)[index]
+    const marker = ordinal && ordinal.number < 999_999_999 ? `${ordinal.number + 1}${ordinal.delimiter}` : block.marker
+    const insert = newBlock('', marker)
+    siblings.splice(index + 1, 0, insert)
+    if (change(next, { after: cursor(insert.id, 0) }) && scope === block.id) setBranch(parent?.id, false)
+  }
+
   function renderedRanges() {
     const selection = document.getSelection()
     if (!selection?.rangeCount || selection.isCollapsed || !root.current) return []
@@ -748,6 +760,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
             request={focus.current?.id === node.id ? focus.current : undefined}
             clearRequest={() => { if (focus.current?.id === node.id) focus.current = undefined }}
             start={offset => cursorTo(cursor(node.id, offset))}
+            insertSibling={() => insertAfterCodeBlock(node)}
             stop={() => {
               typing.current = undefined
               setEditing(current => current === node.id ? undefined : current)

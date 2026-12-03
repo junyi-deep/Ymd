@@ -1036,6 +1036,8 @@ dialog footer .conflict-overwrite { background: #9b3438; color: #fff; }
 .cm-line[data-code-line]::before { position: absolute; inset-inline-start: 0; width: 3ch; text-align: end; content: attr(data-code-line); color: var(--muted); user-select: none; pointer-events: none; }
 .md-code-header [data-code-option][aria-pressed="true"] { background: var(--selected); color: var(--link); }
 .outline-code-edit .cm-editor { min-height: 40px; max-height: min(60vh, 580px); }
+.md-code-preview[data-limit-height="false"] > .md-code-body,
+.outline-code-card[data-limit-height="false"] .outline-code-edit .cm-editor { max-height: none; }
 .outline-code-edit .cm-scroller { font: inherit; }
 .outline-code-edit .cm-content { padding: 8px 0 10px; caret-color: var(--text); }
 .outline-code-edit .cm-line { padding-inline: 11px; }

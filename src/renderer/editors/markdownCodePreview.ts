@@ -1,6 +1,6 @@
 import { WidgetType, type EditorView } from '@codemirror/view'
 import { Pencil, Trash2 } from 'lucide-react'
-import { createCodeLanguagePicker, paintCode, replaceCodeLanguage } from './codeCard'
+import { codePrefixAtPoint, createCodeLanguagePicker, paintCode, replaceCodeLanguage } from './codeCard'
 import { codeButton, codeDisplayButtons, copyCodeButton } from './codeToolbar'
 import { deleteCodeBlock, toggleCodeDisplay } from './markdownCodeEditing'
 import type { CodeBlockPreferences } from '../../shared/contracts'
@@ -21,14 +21,18 @@ export class CodePreview extends WidgetType {
   destroy() { this.cancel?.() }
   constructor(readonly block: CodeBlock, readonly options: CodeBlockPreferences, readonly readOnly: boolean) { super() }
 
-  get estimatedHeight() { return Math.min(620, (this.block.code.match(/\n/g)?.length ?? 0) * 21 + 57) }
+  get estimatedHeight() {
+    const height = (this.block.code.match(/\n/g)?.length ?? 0) * 21 + 57
+    return this.options.limitHeight ? Math.min(620, height) : height
+  }
 
   eq(other: CodePreview) {
     return this.block.from === other.block.from && this.block.opening === other.block.opening && this.block.editAt === other.block.editAt &&
       this.block.languageRange?.from === other.block.languageRange?.from && this.block.languageRange?.to === other.block.languageRange?.to &&
       this.block.lineOffsets.every((offset, index) => offset === other.block.lineOffsets[index]) &&
       this.block.code === other.block.code && this.block.language === other.block.language && this.block.quoteDepth === other.block.quoteDepth &&
-      this.readOnly === other.readOnly && this.options.wrap === other.options.wrap && this.options.lineNumbers === other.options.lineNumbers
+      this.readOnly === other.readOnly && this.options.wrap === other.options.wrap && this.options.lineNumbers === other.options.lineNumbers &&
+      this.options.limitHeight === other.options.limitHeight
   }
 
   toDOM(view: EditorView) {
@@ -36,6 +40,7 @@ export class CodePreview extends WidgetType {
     const figure = document.createElement('figure')
     figure.className = 'md-code-preview'
     figure.dataset.wrap = String(this.options.wrap)
+    figure.dataset.limitHeight = String(this.options.limitHeight)
     if (quoteDepth) figure.style.paddingInlineStart = Math.min(44, 11 * quoteDepth) + 'px'
     const toolbar = document.createElement('div')
     toolbar.className = 'md-code-header'
@@ -68,12 +73,9 @@ export class CodePreview extends WidgetType {
       body.addEventListener('click', event => {
         const selection = document.getSelection()
         if (selection && !selection.isCollapsed && body.contains(selection.anchorNode)) return
-        const hit = document.caretRangeFromPoint(event.clientX, event.clientY)
-        if (!hit || !content.contains(hit.startContainer)) { startEditing(); return }
-        const prefix = hit.cloneRange()
-        prefix.selectNodeContents(content)
-        prefix.setEnd(hit.startContainer, hit.startOffset)
-        const lines = prefix.toString().split('\n')
+        const prefix = codePrefixAtPoint(content, event.clientX, event.clientY)
+        if (prefix === undefined) { startEditing(); return }
+        const lines = prefix.split('\n')
         startEditing((lineOffsets[lines.length - 1] ?? editAt - from) + lines.at(-1)!.length)
       })
       body.addEventListener('keydown', event => {

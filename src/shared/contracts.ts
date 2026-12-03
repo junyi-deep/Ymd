@@ -12,7 +12,7 @@ export type Theme = 'system' | 'light' | 'dark'
 export type MarkdownPageWidth = 'narrow' | 'normal' | 'wide'
 export type DiffDetail = 'line' | 'word' | 'character'
 export const markdownPageWidths = [['narrow', '窄'], ['normal', '标准'], ['wide', '宽']] as const
-export type CodeBlockPreferences = { lineNumbers: boolean; wrap: boolean }
+export type CodeBlockPreferences = { lineNumbers: boolean; wrap: boolean; limitHeight: boolean }
 export const paneWidths = { sidebar: { min: 160, max: 440 }, outline: { min: 152, max: 420 }, map: { min: 188, max: 480 } } as const
 export const recentFilesLimit = 500
 export type StorageDirectory = 'attachments' | 'stickers'
@@ -143,7 +143,6 @@ export interface Preferences {
   mapOverview: { visible: boolean; position: 'left' | 'right' }
   mapDefaults: Partial<MapCanvasSettings>
   codeBlocks: CodeBlockPreferences
-  outlineCodeLineNumbers: boolean
   animations: boolean
   documentTheme: 'classic' | 'paper' | 'mono'
   autoSave: boolean
@@ -181,7 +180,7 @@ export const defaultPreferences: Preferences = {
   gitDiffFull: false, gitDiffDetail: 'word',
   markdownPageWidth: 'normal', outlinePageWidth: 'normal', outlineRemainderVisible: true, mapRemainderVisible: true,
   mapOverview: { visible: false, position: 'left' }, mapDefaults: {},
-  codeBlocks: { lineNumbers: false, wrap: false }, outlineCodeLineNumbers: false,
+  codeBlocks: { lineNumbers: false, wrap: false, limitHeight: true },
   autoSave: true, remoteImages: false, autoCheckUpdates: true, autoDownloadUpdates: false, searchEngine: 'google', shortcuts: {},
 }
 

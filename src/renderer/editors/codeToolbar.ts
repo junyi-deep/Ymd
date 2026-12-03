@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { ArrowRightToLine, Check, Copy, List, ListOrdered, WrapText, type LucideIcon } from 'lucide-react'
 import type { CodeBlockPreferences } from '../../shared/contracts'
 
-export type CodeDisplayOption = keyof CodeBlockPreferences
-
 export const codeDisplayControls = [
   { option: 'lineNumbers', label: '显示行号', on: ListOrdered, off: List },
   { option: 'wrap', label: '自动换行', on: WrapText, off: ArrowRightToLine },
 ] as const
+
+export type CodeDisplayOption = (typeof codeDisplayControls)[number]['option']
 
 export function codeButton(label: string, icon: LucideIcon, onClick: (button: HTMLButtonElement) => void) {
   const element = document.createElement('button')
