@@ -1,56 +1,72 @@
 import { isolateHistory } from '@codemirror/commands'
 import { syntaxTree } from '@codemirror/language'
-import { EditorState, StateField, type Range } from '@codemirror/state'
+import { searchPanelOpen } from '@codemirror/search'
+import { EditorState, StateEffect, StateField, type Range, type SelectionRange } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from '@codemirror/view'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Code2, MoreHorizontal, Plus, type LucideIcon } from 'lucide-react'
 import { markdownInlineHtml } from './markdownHtml'
+import { columnResizeHandle, setColumnWidths } from './markdownTableResize'
 import type { ContextMenuItem } from '../../shared/contracts'
 
 type Alignment = 'left' | 'center' | 'right' | ''
 type Cell = { row: number; column: number }
-type Table = { rows: string[][]; alignment: Alignment[] }
+type Table = { rows: string[][]; alignment: Alignment[]; widths?: number[] }
 type Navigation = { next: Cell; change?: (table: Table) => void; edit?: boolean }
 
-function splitRow(line: string) {
-  const source = line.trim().replace(/^\|/, '')
-  const cells = ['']
+function splitRow(line: string, position = 0) {
+  const trimmed = line.trimStart()
+  const opening = trimmed.startsWith('|') ? 1 : 0
+  const start = position + line.length - trimmed.length + opening
+  const source = trimmed.trimEnd().slice(opening)
+  const cells: { text: string; from: number; to: number }[] = []
+  let cellStart = 0
+  const add = (end: number) => {
+    cells.push({ text: source.slice(cellStart, end).trim(), from: start + cellStart, to: start + end })
+  }
   for (let offset = 0; offset < source.length; offset++) {
     const char = source[offset]
-    if (char === '\\' && source[offset + 1]) cells[cells.length - 1] += char + source[++offset]
+    if (char === '\\' && source[offset + 1]) offset++
     else if (char === '`') {
       const opening = /^`+/.exec(source.slice(offset))![0]
       const after = offset + opening.length
       const end = new RegExp('(?<!`)' + opening + '(?!`)', 'g')
       end.lastIndex = after
       const closing = end.exec(source)
-      const to = closing ? closing.index + opening.length : after
-      cells[cells.length - 1] += source.slice(offset, to)
-      offset = to - 1
+      offset = (closing ? closing.index + opening.length : after) - 1
     } else if (char === '|') {
-      if (offset !== source.length - 1) cells.push('')
-    } else cells[cells.length - 1] += char
+      add(offset)
+      cellStart = offset + 1
+      if (cellStart === source.length) return cells
+    }
   }
-  return cells.map(cell => cell.trim())
+  add(source.length)
+  return cells
 }
 
 function dividerCells(line: string) {
-  const cells = splitRow(line).map(cell => cell.replace(/\s/g, ''))
+  const cells = splitRow(line).map(cell => cell.text.replace(/\s/g, ''))
   return cells.every(cell => /^:?-+:?$/.test(cell)) ? cells : undefined
 }
 
-function parseTable(text: string): Table | undefined {
+function parseTable(text: string, start: number) {
   const [header, divider, ...body] = text.split('\n')
   const markers = divider && dividerCells(divider)
   if (!markers) return
-  const rows = [header, ...body].map(splitRow)
+  let position = start + header.length + divider.length + 2
+  const sourceRows = [splitRow(header, start), ...body.map(line => {
+    const cells = splitRow(line, position)
+    position += line.length + 1
+    return cells
+  })]
+  const rows = sourceRows.map(row => row.map(cell => cell.text))
   const columns = rows.reduce((width, row) => Math.max(width, row.length), markers.length)
   const alignment = Array.from({ length: columns }, (_, index): Alignment => {
     const marker = markers[index] ?? ''
     return marker.startsWith(':') ? marker.endsWith(':') ? 'center' : 'left' : marker.endsWith(':') ? 'right' : ''
   })
-  return { alignment, rows: rows.map(row => [...row, ...Array(columns - row.length).fill('')]) }
+  return { sourceRows, data: { alignment, rows: rows.map(row => [...row, ...Array(columns - row.length).fill('')]) } }
 }
 
 function writeTable({ rows, alignment }: Table) {
@@ -97,12 +113,32 @@ function navigate(event: KeyboardEvent, cell: Cell, data: Table): Navigation | u
     : { next, edit: true }
 }
 
+const resizeColumns = StateEffect.define<{ from: number; widths?: number[] }>()
+const sameWidths = (first: number[] | undefined, second: number[] | undefined) =>
+  first === second || !!first && !!second && first.length === second.length && first.every((width, i) => width === second[i])
+
 class EditableTable extends WidgetType {
-  constructor(readonly start: number, readonly text: string, readonly data: Table, readonly readOnly: boolean) { super() }
+  constructor(readonly start: number, readonly text: string, readonly data: Table, readonly readOnly: boolean,
+    readonly match: Cell | undefined, readonly widths: number[] | undefined) { super() }
 
   get estimatedHeight() { return this.data.rows.length * 36 + (this.readOnly ? 10 : 28) }
 
-  eq(other: EditableTable) { return this.start === other.start && this.text === other.text && this.readOnly === other.readOnly }
+  private sameTable(other: EditableTable) {
+    return this.start === other.start && this.text === other.text && this.readOnly === other.readOnly
+  }
+
+  eq(other: EditableTable) {
+    return this.sameTable(other) && this.match?.row === other.match?.row && this.match?.column === other.match?.column &&
+      sameWidths(this.widths, other.widths)
+  }
+
+  updateDOM(dom: HTMLElement, _view: EditorView, previous: this) {
+    if (!this.sameTable(previous)) return false
+    if (!sameWidths(this.widths, previous.widths)) setColumnWidths(dom.querySelector('table')!, this.widths)
+    dom.querySelector('[data-table-search-match]')?.removeAttribute('data-table-search-match')
+    if (this.match) editRange(dom, this.match)?.setAttribute('data-table-search-match', '')
+    return true
+  }
 
   toDOM(view: EditorView) {
     const { data } = this
@@ -114,6 +150,10 @@ class EditableTable extends WidgetType {
     scroll.className = 'markdown-table-scroll'
     const table = document.createElement('table')
     table.setAttribute('aria-label', 'Markdown 表格')
+    const columns = document.createElement('colgroup')
+    for (const _ of data.alignment) columns.append(document.createElement('col'))
+    table.append(columns)
+    setColumnWidths(table, this.widths)
     const head = table.createTHead()
     const body = table.createTBody()
     let active: Cell = { row: 0, column: 0 }
@@ -125,6 +165,7 @@ class EditableTable extends WidgetType {
       editor = undefined
       view.dispatch({
         changes: { from: pos, to: pos + this.text.length, insert: remove ? '' : writeTable(data) },
+        effects: resizeColumns.of({ from: pos, widths: remove ? undefined : data.widths }),
         annotations: isolateHistory.of('full'),
         userEvent: 'input.table',
       })
@@ -135,6 +176,8 @@ class EditableTable extends WidgetType {
     }
     const update = (change: (data: Table) => void, next?: Cell, edit?: boolean) => {
       const copy = structuredClone(data)
+      const widths = view.state.field(tableState).widths.get(this.start)
+      if (widths) copy.widths = [...widths]
       if (editor && editor.input.value !== editor.initial) copy.rows[editor.coord.row][editor.coord.column] = cellText(editor.input.value)
       change(copy)
       commit(copy, next, false, edit)
@@ -143,6 +186,7 @@ class EditableTable extends WidgetType {
     const addColumn = (index: number) => update(copy => {
       copy.alignment.splice(index, 0, '')
       copy.rows.forEach(row => row.splice(index, 0, ''))
+      if (copy.widths) copy.widths.splice(index, 0, copy.widths[Math.max(0, index - 1)])
     }, { row: active.row, column: index })
 
     function attachEditor(cell: HTMLTableCellElement, coord: Cell, value: string) {
@@ -200,6 +244,7 @@ class EditableTable extends WidgetType {
             const swap = <T>(list: T[]) => { [list[column], list[other]] = [list[other], list[column]] }
             copy.rows.forEach(swap)
             swap(copy.alignment)
+            if (copy.widths) swap(copy.widths)
           }, { row, column: column + offset }),
         })),
         ...(['left', 'center', 'right'] as const).map((side, index) => ({
@@ -212,6 +257,7 @@ class EditableTable extends WidgetType {
         { label: '删除列', disabled: data.alignment.length === 1, run: () => update(copy => {
           copy.alignment.splice(column, 1)
           copy.rows.forEach(row => row.splice(column, 1))
+          copy.widths?.splice(column, 1)
         }) },
         { label: '删除表格', run: () => commit(data, undefined, true) },
       ]
@@ -300,9 +346,13 @@ class EditableTable extends WidgetType {
         preview.innerHTML = markdownInlineHtml(text)
         cell.append(preview)
         row.append(cell)
-        if (this.readOnly) continue
         cell.dataset.row = String(rowIndex)
         cell.dataset.column = String(column)
+        if (rowIndex === this.match?.row && column === this.match.column) cell.setAttribute('data-table-search-match', '')
+        if (this.readOnly) continue
+        if (rowIndex === 0) cell.append(columnResizeHandle(table, column, widths => {
+          if (figure.isConnected) view.dispatch({ effects: resizeColumns.of({ from: this.start, widths }) })
+        }, () => { positionTools(); view.requestMeasure() }))
         cell.tabIndex = 0
         const coord = { row: rowIndex, column }
         cell.addEventListener('focus', () => showTools(coord))
@@ -329,14 +379,14 @@ class EditableTable extends WidgetType {
   }
 }
 
-type TableRange = { from: number; to: number; text: string; data: Table }
+type TableRange = { from: number; to: number; text: string } & NonNullable<ReturnType<typeof parseTable>>
 
 function tableRanges(state: EditorState) {
   const tables: TableRange[] = []
   function add(from: number, to: number) {
     const text = state.sliceDoc(from, to)
-    const data = parseTable(text)
-    if (data) tables.push({ from, to, text, data })
+    const parsed = parseTable(text, from)
+    if (parsed) tables.push({ from, to, text, ...parsed })
   }
   for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
     if (node.name === 'Table') {
@@ -370,24 +420,56 @@ function tableRanges(state: EditorState) {
   return tables
 }
 
-function decorations(state: EditorState, tables: TableRange[]): DecorationSet {
-  return Decoration.set(tables.flatMap(({ from, to, text, data }) => {
-    if (!state.readOnly && state.selection.ranges.some(range => range.from <= to && range.to >= from)) return []
-    return Decoration.replace({ block: true, widget: new EditableTable(from, text, data, state.readOnly) }).range(from, to)
+function matchedCell(table: TableRange, range: SelectionRange): Cell | undefined {
+  if (range.to < table.from || range.from > table.to) return
+  for (const [row, cells] of table.sourceRows.entries()) {
+    const column = cells.findIndex(cell => cell.from < range.to && cell.to > range.from)
+    if (column >= 0) return { row, column }
+  }
+}
+
+function decorations(state: EditorState, tables: TableRange[], widths: Map<number, number[]>, searchSelection: boolean): DecorationSet {
+  const match = searchSelection && searchPanelOpen(state) ? state.selection.main : undefined
+  return Decoration.set(tables.flatMap(table => {
+    const { from, to, text, data } = table
+    if (!state.readOnly && !searchSelection && state.selection.ranges.some(range => range.from <= to && range.to >= from)) return []
+    const widget = new EditableTable(from, text, data, state.readOnly, match && matchedCell(table, match), widths.get(from))
+    return Decoration.replace({ block: true, widget }).range(from, to)
   }))
 }
 
 const tableState = StateField.define({
   create(state) {
     const tables = tableRanges(state)
-    return { tables, ranges: decorations(state, tables) }
+    const widths = new Map<number, number[]>()
+    return { tables, widths, searchSelection: false, ranges: decorations(state, tables, widths, false) }
   },
   update(value, transaction) {
     const { state, startState } = transaction
     const changed = transaction.docChanged || syntaxTree(startState) !== syntaxTree(state)
     const tables = changed ? tableRanges(state) : value.tables
-    return changed || transaction.selection || startState.readOnly !== state.readOnly
-      ? { tables, ranges: decorations(state, tables) } : value
+    const searchSelection = transaction.selection
+      ? transaction.isUserEvent('select.search') || transaction.isUserEvent('input.replace') : value.searchSelection
+    const resized = transaction.effects.filter(effect => effect.is(resizeColumns))
+    let widths = value.widths
+    if ((changed && widths.size) || resized.length) {
+      widths = new Map()
+      for (const old of value.tables) {
+        const stored = value.widths.get(old.from)
+        if (!stored) continue
+        const from = transaction.changes.mapPos(old.from, 1)
+        if (from < transaction.changes.mapPos(old.to, -1)) widths.set(from, stored)
+      }
+      for (const { value: { from, widths: sizes } } of resized) {
+        if (sizes) widths.set(from, sizes)
+        else widths.delete(from)
+      }
+      const columns = new Map(tables.map(table => [table.from, table.data.alignment.length]))
+      for (const [from, sizes] of widths) if (sizes.length !== columns.get(from)) widths.delete(from)
+    }
+    return changed || resized.length || transaction.selection || startState.readOnly !== state.readOnly ||
+      searchPanelOpen(startState) !== searchPanelOpen(state)
+      ? { tables, widths, searchSelection, ranges: decorations(state, tables, widths, searchSelection) } : value
   },
   provide: field => EditorView.decorations.from(field, value => value.ranges),
 })
@@ -413,7 +495,15 @@ const tableCellPointer = ViewPlugin.define(view => {
   return { destroy: () => view.dom.removeEventListener('mousedown', finishAtRightMargin, true) }
 })
 
-export const markdownTable = [tableState, tableCellPointer]
+const scrollToTableMatch = EditorView.scrollHandler.of((view, range) => {
+  const { searchSelection } = view.state.field(tableState)
+  if (!searchSelection || !range.eq(view.state.selection.main)) return false
+  const match = view.contentDOM.querySelector('[data-table-search-match]')
+  match?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  return !!match
+})
+
+export const markdownTable = [tableState, tableCellPointer, scrollToTableMatch]
 
 export function insertTable(view: EditorView, rowCount: number, columnCount: number) {
   if (view.state.readOnly) return

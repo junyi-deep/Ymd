@@ -57,6 +57,7 @@ async function check(window) {
         const target = ${JSON.stringify(target)}
         const line = [...content.querySelectorAll('.cm-line')].find(line => line.textContent.includes(target))
         if (!line) return
+        line.scrollIntoView({ block: 'center', inline: 'nearest' })
         const nodes = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
         for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
           const index = node.data.indexOf(target)
@@ -72,7 +73,7 @@ async function check(window) {
       const [start, end] = backward ? [rect.right, rect.left] : [rect.left, rect.right]
       await mouse('mouseMoved', start, rect.y)
       await mouse('mousePressed', start, rect.y, { button: 'left', buttons: 1, clickCount: 1 })
-      for (let i = 1; i <= 10; i++) await mouse('mouseMoved', start + (end - start) * i / 10, rect.y, { buttons: 1 })
+      for (let i = 1; i <= 10; i++) await mouse('mouseMoved', start + (end - start) * i / 10, rect.y, { button: 'left', buttons: 1 })
       await mouse('mouseReleased', end, rect.y, { button: 'left', clickCount: 1 })
       assert.equal(await evaluate('getSelection()?.toString()'), target, name)
       const copied = await webContents.executeJavaScript("document.execCommand('copy'); navigator.clipboard.readText()", true)
@@ -126,6 +127,34 @@ async function checkEditableTable(evaluate, mouse) {
       committed: await evaluate(`document.querySelector('.cm-content').cmTile.root.view.state.doc.toString().includes(${JSON.stringify(replacement)})`),
     }, { stableColumns: true, rendered: true, committed: true }, `Column widths ${before} → ${editing}`)
   }
+
+  const handle = figure + ' .markdown-table-resize'
+  const beforeResize = await widths()
+  const source = () => evaluate("document.querySelector('.cm-content').cmTile.root.view.state.doc.toString()")
+  const beforeSource = await source()
+  const { x, y } = await point(handle)
+  await mouse('mouseMoved', x, y)
+  await mouse('mousePressed', x, y, { button: 'left', buttons: 1, clickCount: 1 })
+  await mouse('mouseMoved', x + 40, y, { button: 'left', buttons: 1 })
+  await mouse('mouseReleased', x + 40, y, { button: 'left', clickCount: 1 })
+  const resized = await widths()
+  assert.ok(Math.abs(resized[0] - beforeResize[0] - 40) < 2, 'Dragging changes the first column width')
+  assert.ok(Math.abs(resized[1] - beforeResize[1]) < 2, 'Dragging leaves the second column width intact')
+  assert.equal(await source(), beforeSource, 'Resizing has no effect on the Markdown source')
+  await evaluate(`(() => {
+    const handle = document.querySelector('${handle}')
+    handle.focus()
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+  })()`)
+  const keyboardWidth = await widths()
+  assert.ok(Math.abs(keyboardWidth[0] - resized[0] + 12) < 2, 'The keyboard can resize a focused column handle')
+  await click(await point(cell))
+  await evaluate(`(() => {
+    const input = document.querySelector('${cell} input')
+    input.value = 'Edited after resizing'
+    input.blur()
+  })()`)
+  assert.deepEqual(await widths(), keyboardWidth, 'Cell edits retain the chosen column widths')
 
   await click(await point(figure + ' button[aria-label="编辑表格源码"]'))
   assert.equal(await evaluate(`Boolean(document.querySelector('${figure}'))`), false, 'The explicit source button still opens source')

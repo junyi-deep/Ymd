@@ -851,6 +851,7 @@ dialog button.primary { background: var(--accent); color: var(--accent-ink); }
 .markdown-table-widget .markdown-add-row { left: 0; transform: translate(-75%, -50%); }
 .markdown-table-widget .markdown-add-column { top: 22px; transform: translate(-50%, -75%); }
 .markdown-table-widget table { border-collapse: collapse; min-width: 50%; max-width: 100%; }
+.markdown-table-widget table[data-resized] { table-layout: fixed; min-width: 0; max-width: none; }
 .table-dimensions { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
 .table-dimensions > span:first-child { flex: none; color: var(--muted); }
 .table-dimensions input { width: 0; min-width: 0; flex: 1; }
@@ -861,6 +862,13 @@ dialog button.primary { background: var(--accent); color: var(--accent-ink); }
 .table-size-grid > button[data-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, var(--page)); }
 .markdown-table-widget :is(th, td) { position: relative; min-width: 68px; min-height: 1.8em; height: 1.8em; padding: .23em .55em; border: 1px solid var(--line); overflow-wrap: anywhere; }
 .markdown-table-widget th { background: var(--soft); font-weight: 650; }
+.markdown-table-widget [data-table-search-match] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); }
+.markdown-table-resize {
+  position: absolute; inset-block: 0; inset-inline-end: -4px; z-index: 1; width: 8px;
+  padding: 0; border: 0; cursor: col-resize; touch-action: none;
+}
+.markdown-table-resize::after { content: ''; position: absolute; inset: 0 3px; }
+.markdown-table-resize:is(:hover, :focus-visible, [data-dragging])::after { background: var(--accent); }
 .markdown-table-widget :is(td, th):focus-within { background: var(--soft); box-shadow: inset 0 0 0 1px var(--accent); outline: none; }
 .markdown-table-widget .markdown-table-cell-input { position: absolute; inset: 0; width: 100%; height: 100%; outline: none; padding: inherit; border: 0; background: transparent; font: inherit; text-align: inherit; }
 .markdown-table-widget :has(> .markdown-table-cell-input) > .markdown-table-cell-preview { visibility: hidden; }

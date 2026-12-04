@@ -20,6 +20,11 @@ writeFileSync(path.join(documents, 'HTML.md'), [
   '</details>',
   '',
   'word word',
+  '',
+  '| **Needle header** | Value |',
+  '| --- | --- |',
+  ...Array.from({ length: 40 }, (_, index) => '| Row ' + index + ' | Data |'),
+  '| Needle final | End |',
 ].join('\n'))
 const outlineFile = path.join(documents, 'Outline search.md')
 const outlineText = '\uFEFF' + [
@@ -79,8 +84,30 @@ async function check(window) {
   await value('替换为', 'updated')
   await click('替换全部匹配')
   await waitFor(() => evaluate("document.querySelector('.markdown-surface .cm-content').textContent.includes('updated updated')"), 'Replace all updated the document')
+  await value('查找', 'Needle')
+  const tableMatch = '.markdown-table-widget [data-table-search-match]'
+  const match = () => evaluate(`document.querySelector('${tableMatch}')?.textContent`)
+  await click('下一个匹配')
+  await waitFor(async () => (await match()) === 'Needle header', 'Searching Markdown keeps the formatted header visible')
+  assert.equal(await evaluate(`document.querySelector('${tableMatch} strong')?.textContent`), 'Needle header')
+  await click('下一个匹配')
+  await waitFor(async () => (await match()) === 'Needle final', 'Searching moves to the last table row')
+  await waitFor(() => evaluate(`(() => {
+    const cell = document.querySelector('${tableMatch}')
+    const bounds = cell.getBoundingClientRect()
+    const scroller = cell.closest('.cm-scroller').getBoundingClientRect()
+    return bounds.top >= scroller.top && bounds.bottom <= scroller.bottom
+  })()`), 'The matched table row is scrolled into view')
+  await value('替换为', 'Updated')
+  await click('替换当前匹配')
+  await waitFor(() => evaluate("document.querySelector('.markdown-table-widget tbody')?.textContent.includes('Updated final')"),
+    'Replacing a table match retains the rendered table')
+  await click('上一个匹配')
+  await waitFor(async () => (await match()) === 'Needle header', 'Previous match remains in the table')
   await key('查找', 'Escape')
   assert.equal(await evaluate("Boolean(document.querySelector('.document-find'))"), false)
+  assert.equal(await evaluate("Boolean(document.querySelector('.markdown-table-widget'))"), true)
+  assert.equal(await match(), undefined)
   assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), 'Markdown 编辑器')
 
   await evaluate(`document.querySelector('.tree-row[title="Outline search.md"]').click()`)
