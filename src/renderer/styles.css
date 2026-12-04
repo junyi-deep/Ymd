@@ -862,7 +862,6 @@ dialog button.primary { background: var(--accent); color: var(--accent-ink); }
 .table-size-grid > button[data-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, var(--page)); }
 .markdown-table-widget :is(th, td) { position: relative; min-width: 68px; min-height: 1.8em; height: 1.8em; padding: .23em .55em; border: 1px solid var(--line); overflow-wrap: anywhere; }
 .markdown-table-widget th { background: var(--soft); font-weight: 650; }
-.markdown-table-widget [data-table-search-match] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); }
 .markdown-table-resize {
   position: absolute; inset-block: 0; inset-inline-end: -4px; z-index: 1; width: 8px;
   padding: 0; border: 0; cursor: col-resize; touch-action: none;

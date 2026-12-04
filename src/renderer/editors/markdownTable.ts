@@ -1,6 +1,6 @@
 import { isolateHistory } from '@codemirror/commands'
 import { syntaxTree } from '@codemirror/language'
-import { searchPanelOpen } from '@codemirror/search'
+import { getSearchQuery, searchPanelOpen, type SearchQuery } from '@codemirror/search'
 import { EditorState, StateEffect, StateField, type Range, type SelectionRange } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from '@codemirror/view'
 import { createElement } from 'react'
@@ -8,12 +8,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { Code2, MoreHorizontal, Plus, type LucideIcon } from 'lucide-react'
 import { markdownInlineHtml } from './markdownHtml'
 import { columnResizeHandle, setColumnWidths } from './markdownTableResize'
+import { highlightTableMatches, sameTableMatches, type TableTextMatch } from './markdownTableSearch'
 import type { ContextMenuItem } from '../../shared/contracts'
 
 type Alignment = 'left' | 'center' | 'right' | ''
 type Cell = { row: number; column: number }
 type Table = { rows: string[][]; alignment: Alignment[]; widths?: number[] }
 type Navigation = { next: Cell; change?: (table: Table) => void; edit?: boolean }
+type CellMatches = ReadonlyMap<number, TableTextMatch[]>
+const noMatches: CellMatches = new Map()
 
 function splitRow(line: string, position = 0) {
   const trimmed = line.trimStart()
@@ -23,7 +26,10 @@ function splitRow(line: string, position = 0) {
   const cells: { text: string; from: number; to: number }[] = []
   let cellStart = 0
   const add = (end: number) => {
-    cells.push({ text: source.slice(cellStart, end).trim(), from: start + cellStart, to: start + end })
+    const cell = source.slice(cellStart, end).trimStart()
+    const text = cell.trimEnd()
+    const from = start + end - cell.length
+    cells.push({ text, from, to: from + text.length })
   }
   for (let offset = 0; offset < source.length; offset++) {
     const char = source[offset]
@@ -119,7 +125,7 @@ const sameWidths = (first: number[] | undefined, second: number[] | undefined) =
 
 class EditableTable extends WidgetType {
   constructor(readonly start: number, readonly text: string, readonly data: Table, readonly readOnly: boolean,
-    readonly match: Cell | undefined, readonly widths: number[] | undefined) { super() }
+    readonly match: Cell | undefined, readonly widths: number[] | undefined, readonly highlights: CellMatches) { super() }
 
   get estimatedHeight() { return this.data.rows.length * 36 + (this.readOnly ? 10 : 28) }
 
@@ -129,7 +135,8 @@ class EditableTable extends WidgetType {
 
   eq(other: EditableTable) {
     return this.sameTable(other) && this.match?.row === other.match?.row && this.match?.column === other.match?.column &&
-      sameWidths(this.widths, other.widths)
+      sameWidths(this.widths, other.widths) && this.highlights.size === other.highlights.size &&
+      [...this.highlights].every(([cell, matches]) => sameTableMatches(matches, other.highlights.get(cell) ?? []))
   }
 
   updateDOM(dom: HTMLElement, _view: EditorView, previous: this) {
@@ -137,7 +144,21 @@ class EditableTable extends WidgetType {
     if (!sameWidths(this.widths, previous.widths)) setColumnWidths(dom.querySelector('table')!, this.widths)
     dom.querySelector('[data-table-search-match]')?.removeAttribute('data-table-search-match')
     if (this.match) editRange(dom, this.match)?.setAttribute('data-table-search-match', '')
+    const columns = this.data.alignment.length
+    for (const index of new Set([...previous.highlights.keys(), ...this.highlights.keys()])) {
+      const matches = this.highlights.get(index) ?? []
+      if (sameTableMatches(matches, previous.highlights.get(index) ?? [])) continue
+      const row = Math.floor(index / columns), column = index % columns
+      const preview = editRange(dom, { row, column })?.querySelector<HTMLElement>('.markdown-table-cell-preview')
+      if (preview) this.renderPreview(preview, this.data.rows[row][column], index)
+    }
     return true
+  }
+
+  private renderPreview(preview: HTMLElement, text: string, index: number) {
+    preview.innerHTML = markdownInlineHtml(text)
+    const matches = this.highlights.get(index)
+    if (matches) highlightTableMatches(preview, text, matches)
   }
 
   toDOM(view: EditorView) {
@@ -343,7 +364,7 @@ class EditableTable extends WidgetType {
         cell.style.textAlign = data.alignment[column] || 'left'
         const preview = document.createElement('span')
         preview.className = 'markdown-table-cell-preview'
-        preview.innerHTML = markdownInlineHtml(text)
+        this.renderPreview(preview, text, rowIndex * data.alignment.length + column)
         cell.append(preview)
         row.append(cell)
         cell.dataset.row = String(rowIndex)
@@ -428,12 +449,40 @@ function matchedCell(table: TableRange, range: SelectionRange): Cell | undefined
   }
 }
 
+function tableHighlights(state: EditorState, table: TableRange, query: SearchQuery): CellMatches {
+  const cursor = query.getCursor(state, table.from, table.to)
+  let hit = cursor.next()
+  if (hit.done) return noMatches
+  const highlights = new Map<number, TableTextMatch[]>()
+  const columns = table.data.alignment.length
+  for (const [row, cells] of table.sourceRows.entries()) {
+    for (const [column, cell] of cells.entries()) {
+      while (!hit.done && hit.value.to <= cell.from) hit = cursor.next()
+      const matches: TableTextMatch[] = []
+      while (!hit.done && hit.value.from < cell.to) {
+        const { from, to } = hit.value
+        const start = Math.max(from, cell.from)
+        const end = Math.min(to, cell.to)
+        if (start < end) matches.push({ from: start - cell.from, to: end - cell.from,
+          selected: state.selection.ranges.some(range => range.from === from && range.to === to) })
+        if (to > cell.to) break
+        hit = cursor.next()
+      }
+      if (matches.length) highlights.set(row * columns + column, matches)
+      if (hit.done) return highlights
+    }
+  }
+  return highlights
+}
+
 function decorations(state: EditorState, tables: TableRange[], widths: Map<number, number[]>, searchSelection: boolean): DecorationSet {
-  const match = searchSelection && searchPanelOpen(state) ? state.selection.main : undefined
+  const query = searchPanelOpen(state) ? getSearchQuery(state) : undefined
+  const match = searchSelection && query?.valid ? state.selection.main : undefined
   return Decoration.set(tables.flatMap(table => {
     const { from, to, text, data } = table
     if (!state.readOnly && !searchSelection && state.selection.ranges.some(range => range.from <= to && range.to >= from)) return []
-    const widget = new EditableTable(from, text, data, state.readOnly, match && matchedCell(table, match), widths.get(from))
+    const highlights = query?.valid ? tableHighlights(state, table, query) : noMatches
+    const widget = new EditableTable(from, text, data, state.readOnly, match && matchedCell(table, match), widths.get(from), highlights)
     return Decoration.replace({ block: true, widget }).range(from, to)
   }))
 }
@@ -468,7 +517,8 @@ const tableState = StateField.define({
       for (const [from, sizes] of widths) if (sizes.length !== columns.get(from)) widths.delete(from)
     }
     return changed || resized.length || transaction.selection || startState.readOnly !== state.readOnly ||
-      searchPanelOpen(startState) !== searchPanelOpen(state)
+      searchPanelOpen(startState) !== searchPanelOpen(state) ||
+      searchPanelOpen(state) && !getSearchQuery(startState).eq(getSearchQuery(state))
       ? { tables, widths, searchSelection, ranges: decorations(state, tables, widths, searchSelection) } : value
   },
   provide: field => EditorView.decorations.from(field, value => value.ranges),

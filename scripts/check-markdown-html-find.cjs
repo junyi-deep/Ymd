@@ -23,6 +23,7 @@ writeFileSync(path.join(documents, 'HTML.md'), [
   '',
   '| **Needle header** | Value |',
   '| --- | --- |',
+  '| <span title="Detail">Detail</span> | Data |',
   ...Array.from({ length: 40 }, (_, index) => '| Row ' + index + ' | Data |'),
   '| Needle final | End |',
 ].join('\n'))
@@ -80,16 +81,26 @@ async function check(window) {
   })()`), ['red bold', 'rgb(255, 0, 0)', 'rgb(255, 215, 0)', 'static', false, false, 'cell'])
   await openFind()
   await value('查找', 'word')
+  const searchColor = await evaluate("getComputedStyle(document.querySelector('.cm-line .cm-searchMatch')).backgroundColor")
+  assert.notEqual(searchColor, 'rgba(0, 0, 0, 0)', 'Body matches use a visible highlight')
   await click('展开替换')
   await value('替换为', 'updated')
   await click('替换全部匹配')
   await waitFor(() => evaluate("document.querySelector('.markdown-surface .cm-content').textContent.includes('updated updated')"), 'Replace all updated the document')
-  await value('查找', 'Needle')
+  const highlights = '.markdown-table-widget .cm-searchMatch'
+  await value('查找', 'detail')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${highlights}')].map(mark => mark.textContent)`), ['Detail'],
+    'A search hit in an HTML attribute has no visible highlight')
+  await value('查找', 'needle')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${highlights}')].map(mark =>
+    [mark.textContent, getComputedStyle(mark).backgroundColor])`),
+    [['Needle', searchColor], ['Needle', searchColor]], 'All table matches have the same text highlight as body matches before navigation')
   const tableMatch = '.markdown-table-widget [data-table-search-match]'
   const match = () => evaluate(`document.querySelector('${tableMatch}')?.textContent`)
   await click('下一个匹配')
   await waitFor(async () => (await match()) === 'Needle header', 'Searching Markdown keeps the formatted header visible')
   assert.equal(await evaluate(`document.querySelector('${tableMatch} strong')?.textContent`), 'Needle header')
+  assert.equal(await evaluate(`document.querySelector('${tableMatch} strong .cm-searchMatch-selected')?.textContent`), 'Needle')
   await click('下一个匹配')
   await waitFor(async () => (await match()) === 'Needle final', 'Searching moves to the last table row')
   await waitFor(() => evaluate(`(() => {
@@ -108,6 +119,7 @@ async function check(window) {
   assert.equal(await evaluate("Boolean(document.querySelector('.document-find'))"), false)
   assert.equal(await evaluate("Boolean(document.querySelector('.markdown-table-widget'))"), true)
   assert.equal(await match(), undefined)
+  assert.equal(await evaluate(`document.querySelectorAll('${highlights}').length`), 0, 'Closing find clears the table highlights')
   assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), 'Markdown 编辑器')
 
   await evaluate(`document.querySelector('.tree-row[title="Outline search.md"]').click()`)
