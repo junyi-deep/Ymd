@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f5f7">
+  <meta name="theme-color" content="#060609">
   <meta name="description" content="Ymd 是本地 Markdown 与 Excalidraw 编辑器。用实时编辑、大纲和思维导图处理同一份 Markdown 文件。">
   <meta property="og:title" content="Ymd · 本地 Markdown 编辑器">
   <meta property="og:description" content="一份 Markdown，三种编辑方式">
@@ -11,14 +11,13 @@
   <link rel="canonical" href="https://junyi-deep.github.io/Ymd/">
   <link rel="icon" href="./assets/icon.png" type="image/png">
   <script>
-    // 首屏前应用已保存的主题，默认浅色；支持 ?theme=dark 预览
+    // 首屏前应用已保存的主题，默认暗色；支持 ?theme=dark|light 预览
     (function () {
-      try {
-        var t = localStorage.getItem('ymd-theme')
-        var m = location.search.match(/[?&]theme=(dark|light)/)
-        if (m) t = m[1]
-        if (t === 'dark') document.documentElement.dataset.theme = 'dark'
-      } catch (e) {}
+      var t = 'dark'
+      try { t = localStorage.getItem('ymd-theme') || 'dark' } catch (e) {}
+      var m = location.search.match(/[?&]theme=(dark|light)/)
+      if (m) t = m[1]
+      if (t === 'dark') document.documentElement.dataset.theme = 'dark'
     })()
   </script>
   <link rel="stylesheet" href="./style.css">
@@ -38,7 +37,7 @@
           <a href="#download">下载</a>
           <a href="https://github.com/junyi-deep/Ymd">GitHub</a>
         </div>
-        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换到深色模式" title="切换明暗主题">
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换到浅色模式" title="切换明暗主题">
           <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.6 8.6 0 0 1 9.8 3.6a8.6 8.6 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
         </button>
@@ -96,18 +95,14 @@
         <p>使用标题目录、表格、公式和 Mermaid<br class="desktop-break">需要时切换源码，或从右键菜单插入内容</p>
       </div>
       <figure class="mode-figure" data-zoom>
-        <div class="demo-window" role="img" aria-label="演示：左侧逐字输入 Markdown 源码，右侧实时渲染为排版结果">
+        <div class="demo-window" role="img" aria-label="演示：在同一份文档中逐字输入，标题、加粗和列表即时完成排版">
           <div class="demo-titlebar"><i></i><i></i><i></i><span>产品笔记.md</span></div>
           <div class="demo-body">
-            <div class="demo-pane demo-source">
-              <p class="demo-pane-label">源码</p>
-              <pre><code id="demo-source-code"></code><span class="demo-caret" aria-hidden="true"></span></pre>
-            </div>
-            <div class="demo-pane demo-preview">
-              <p class="demo-pane-label">预览</p>
+            <div class="demo-editor">
               <div class="demo-rendered" id="demo-rendered"></div>
             </div>
           </div>
+          <div class="demo-statusbar" aria-hidden="true"><span>Markdown</span><span><i></i>实时排版</span></div>
         </div>
       </figure>
     </section>

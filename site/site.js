@@ -2,7 +2,7 @@ document.documentElement.classList.add('js')
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
-// ——— 明暗主题切换（默认浅色，记忆用户选择）———
+// ——— 明暗主题切换（默认暗色，记忆用户选择）———
 const themeToggle = document.getElementById('theme-toggle')
 const themeColor = document.querySelector('meta[name="theme-color"]')
 function syncThemeUI() {
@@ -70,11 +70,10 @@ if (!reduceMotion.matches && zoomFigures.length) {
   updateZoom()
 }
 
-// ——— Markdown 实时编辑打字机演示 ———
-const sourceEl = document.getElementById('demo-source-code')
-const renderedEl = document.getElementById('demo-rendered')
+// ——— Markdown 单栏所见即所得打字机演示 ———
+const editorEl = document.getElementById('demo-rendered')
 
-if (sourceEl && renderedEl) {
+if (editorEl) {
   const DEMO_TEXT = `# 从想法到方案
 
 把散落的想法写下来，**整理成可以执行的下一步**
@@ -86,9 +85,11 @@ if (sourceEl && renderedEl) {
 `
 
   const escapeHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const inline = s => escapeHtml(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  const inline = s => escapeHtml(s)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*\*([^*]+)$/g, '<strong>$1</strong>')
 
-  // 极简实时渲染：标题 / 加粗 / 列表 / 段落，随输入逐帧重排
+  // 在同一份文档中输入：标题、加粗和列表无需切换预览即可呈现
   function renderMarkdown(src) {
     let html = ''
     let inList = false
@@ -106,10 +107,17 @@ if (sourceEl && renderedEl) {
     return html
   }
 
+  function showDocument(src, withCaret = true) {
+    editorEl.innerHTML = renderMarkdown(src)
+    if (!withCaret) return
+    let current = editorEl.lastElementChild
+    while (current?.lastElementChild) current = current.lastElementChild
+    ;(current || editorEl).insertAdjacentHTML('beforeend', '<span class="demo-caret" aria-hidden="true"></span>')
+  }
+
   if (reduceMotion.matches) {
     // 减少动态：直接展示完整排版结果
-    sourceEl.textContent = DEMO_TEXT
-    renderedEl.innerHTML = renderMarkdown(DEMO_TEXT)
+    showDocument(DEMO_TEXT, false)
   } else {
     let index = 0
     let timer = null
@@ -118,16 +126,13 @@ if (sourceEl && renderedEl) {
     function tick() {
       if (!running) return
       index++
-      const slice = DEMO_TEXT.slice(0, index)
-      sourceEl.textContent = slice
-      renderedEl.innerHTML = renderMarkdown(slice)
+      showDocument(DEMO_TEXT.slice(0, index))
       if (index >= DEMO_TEXT.length) {
         // 完整展示片刻后重新开始
         timer = setTimeout(() => {
           if (!running) return
           index = 0
-          sourceEl.textContent = ''
-          renderedEl.innerHTML = ''
+          showDocument('')
           timer = setTimeout(tick, 500)
         }, 4500)
         return
@@ -151,7 +156,7 @@ if (sourceEl && renderedEl) {
       new IntersectionObserver(entries => {
         if (entries[0].isIntersecting) start()
         else stop()
-      }, { threshold: 0.15 }).observe(sourceEl.closest('.demo-window'))
+      }, { threshold: 0.15 }).observe(editorEl.closest('.demo-window'))
     } else {
       start()
     }
