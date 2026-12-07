@@ -6,10 +6,21 @@
   <meta name="theme-color" content="#f5f5f7">
   <meta name="description" content="Ymd 是本地 Markdown 与 Excalidraw 编辑器。用实时编辑、大纲和思维导图处理同一份 Markdown 文件。">
   <meta property="og:title" content="Ymd · 本地 Markdown 编辑器">
-  <meta property="og:description" content="一份 Markdown，三种编辑方式。">
+  <meta property="og:description" content="一份 Markdown，三种编辑方式">
   <meta property="og:image" content="https://junyi-deep.github.io/Ymd/assets/markdown.webp">
   <link rel="canonical" href="https://junyi-deep.github.io/Ymd/">
   <link rel="icon" href="./assets/icon.png" type="image/png">
+  <script>
+    // 首屏前应用已保存的主题，默认浅色；支持 ?theme=dark 预览
+    (function () {
+      try {
+        var t = localStorage.getItem('ymd-theme')
+        var m = location.search.match(/[?&]theme=(dark|light)/)
+        if (m) t = m[1]
+        if (t === 'dark') document.documentElement.dataset.theme = 'dark'
+      } catch (e) {}
+    })()
+  </script>
   <link rel="stylesheet" href="./style.css">
   <script src="./site.js" defer></script>
   <title>Ymd · 本地 Markdown 编辑器</title>
@@ -20,11 +31,17 @@
   <header class="site-header">
     <nav class="nav" aria-label="网站导航">
       <a class="brand" href="./" aria-label="Ymd 首页"><img src="./assets/icon.png" alt="" width="20" height="20">Ymd</a>
-      <div class="nav-links">
-        <a href="#editors">编辑体验</a>
-        <a href="#features">功能</a>
-        <a href="#download">下载</a>
-        <a href="https://github.com/junyi-deep/Ymd">GitHub</a>
+      <div class="nav-right">
+        <div class="nav-links">
+          <a href="#editors">编辑体验</a>
+          <a href="#features">功能</a>
+          <a href="#download">下载</a>
+          <a href="https://github.com/junyi-deep/Ymd">GitHub</a>
+        </div>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换到深色模式" title="切换明暗主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.6 8.6 0 0 1 9.8 3.6a8.6 8.6 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        </button>
       </div>
     </nav>
   </header>
@@ -34,61 +51,73 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
         <a class="release" href="https://github.com/junyi-deep/Ymd/releases/tag/v__YMD_VERSION__">Ymd __YMD_VERSION__ 正式版</a>
-        <h1 id="hero-title">一份 Markdown，<br>三种编辑方式。</h1>
-        <p class="hero-sub">用实时编辑写作，用大纲理清层级，用思维导图展开结构。<br class="desktop-break">在同一个本地工作区里，还能用 Excalidraw 绘图。</p>
+        <h1 id="hero-title">一份 Markdown，<br>三种编辑方式</h1>
+        <p class="hero-sub">用实时编辑写作，用大纲理清层级，用思维导图展开结构<br class="desktop-break">在同一个本地工作区里，还能用 Excalidraw 绘图</p>
         <div class="cta-row">
           <a class="button" href="#download">下载正式版</a>
           <a class="cta-link" href="#editors">查看编辑体验<span class="chevron" aria-hidden="true">›</span></a>
         </div>
       </div>
       <figure class="hero-figure">
-        <img src="./assets/markdown.webp" width="1280" height="800" alt="Ymd 实时 Markdown 编辑界面，左侧是文档树，右侧是标题目录。" fetchpriority="high">
+        <video src="./assets/hero.mp4" poster="./assets/hero-poster.jpg" width="1920" height="1080" autoplay muted loop playsinline preload="auto" aria-label="Ymd 品牌动画：一份 Markdown，三种编辑方式"></video>
       </figure>
     </section>
 
     <!-- 本地优先 -->
-    <section class="band band-local bg-gray" aria-labelledby="local-title">
+    <section class="band band-local" aria-labelledby="local-title">
       <div class="band-copy reveal">
-        <h2 id="local-title">本地优先。<br>隐私天生。</h2>
-        <p>文档只保存在你的设备上。没有账号，没有同步等待，<br class="desktop-break">打开目录就能开始工作。</p>
+        <h2 id="local-title">本地优先<br>隐私天生</h2>
+        <p>文档只保存在你的设备上，没有账号，没有同步等待<br class="desktop-break">打开目录就能开始工作</p>
       </div>
       <div class="pillars reveal">
         <div>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <h3>自动保存</h3>
-          <p>写下的内容即时落盘，外部修改会同步提示，冲突时保留磁盘版本和内存草稿。</p>
+          <p>写下的内容即时落盘，外部修改会同步提示，冲突时保留磁盘版本和内存草稿</p>
         </div>
         <div>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.4 3 8.4 7 10 4-1.6 7-5.6 7-10V6l-7-3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <h3>崩溃恢复</h3>
-          <p>意外退出也不丢内容，下次启动时从草稿恢复，回到离开时的位置。</p>
+          <p>意外退出也不丢内容，下次启动时从草稿恢复，回到离开时的位置</p>
         </div>
         <div>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
           <h3>标准格式</h3>
-          <p>Markdown、.excalidraw 都是开放格式，思维导图支持导入导出 Xmind 工作簿。</p>
+          <p>Markdown、.excalidraw 都是开放格式，思维导图支持导入导出 Xmind 工作簿</p>
         </div>
       </div>
     </section>
 
-    <!-- Markdown -->
+    <!-- Markdown · 实时编辑演示 -->
     <section class="mode" id="editors" aria-labelledby="mode-markdown-title">
       <div class="band-copy reveal">
         <p class="eyebrow">Markdown</p>
-        <h2 id="mode-markdown-title">写作时实时排版。</h2>
-        <p>使用标题目录、表格、公式和 Mermaid。<br class="desktop-break">需要时切换源码，或从右键菜单插入内容。</p>
+        <h2 id="mode-markdown-title">写作时实时排版</h2>
+        <p>使用标题目录、表格、公式和 Mermaid<br class="desktop-break">需要时切换源码，或从右键菜单插入内容</p>
       </div>
       <figure class="mode-figure" data-zoom>
-        <img src="./assets/markdown.webp" width="1280" height="800" alt="Markdown 实时排版与标题目录" loading="lazy">
+        <div class="demo-window" role="img" aria-label="演示：左侧逐字输入 Markdown 源码，右侧实时渲染为排版结果">
+          <div class="demo-titlebar"><i></i><i></i><i></i><span>产品笔记.md</span></div>
+          <div class="demo-body">
+            <div class="demo-pane demo-source">
+              <p class="demo-pane-label">源码</p>
+              <pre><code id="demo-source-code"></code><span class="demo-caret" aria-hidden="true"></span></pre>
+            </div>
+            <div class="demo-pane demo-preview">
+              <p class="demo-pane-label">预览</p>
+              <div class="demo-rendered" id="demo-rendered"></div>
+            </div>
+          </div>
+        </div>
       </figure>
     </section>
 
     <!-- 大纲 -->
-    <section class="mode bg-gray" aria-labelledby="mode-outline-title">
+    <section class="mode" aria-labelledby="mode-outline-title">
       <div class="band-copy reveal">
         <p class="eyebrow">大纲</p>
-        <h2 id="mode-outline-title">把内容拆成可编辑的块。</h2>
-        <p>用键盘缩进、移动和折叠块，<br class="desktop-break">也可以聚焦一个分支单独整理。</p>
+        <h2 id="mode-outline-title">把内容拆成可编辑的块</h2>
+        <p>用键盘缩进、移动和折叠块<br class="desktop-break">也可以聚焦一个分支单独整理</p>
       </div>
       <figure class="mode-figure" data-zoom>
         <img src="./assets/outline.webp" width="1280" height="800" alt="列表显示为带折叠和缩进的大纲" loading="lazy">
@@ -99,8 +128,8 @@
     <section class="mode" aria-labelledby="mode-map-title">
       <div class="band-copy reveal">
         <p class="eyebrow">思维导图</p>
-        <h2 id="mode-map-title">看清主题之间的关系。</h2>
-        <p>同一份 Markdown 展开为分支结构，<br class="desktop-break">支持导入和导出 Xmind 工作簿。</p>
+        <h2 id="mode-map-title">看清主题之间的关系</h2>
+        <p>同一份 Markdown 展开为分支结构<br class="desktop-break">支持导入和导出 Xmind 工作簿</p>
       </div>
       <figure class="mode-figure" data-zoom>
         <img src="./assets/map.webp" width="1280" height="800" alt="同一份笔记在思维导图视图中显示为分支" loading="lazy">
@@ -108,11 +137,11 @@
     </section>
 
     <!-- Excalidraw -->
-    <section class="mode bg-gray" aria-labelledby="mode-drawing-title">
+    <section class="mode" aria-labelledby="mode-drawing-title">
       <div class="band-copy reveal">
         <p class="eyebrow">Excalidraw</p>
-        <h2 id="mode-drawing-title">在独立画布上画草图。</h2>
-        <p>用图形、箭头、文字和图片组织想法，<br class="desktop-break">保存为标准的 .excalidraw 文件。</p>
+        <h2 id="mode-drawing-title">在独立画布上画草图</h2>
+        <p>用图形、箭头、文字和图片组织想法<br class="desktop-break">保存为标准的 .excalidraw 文件</p>
       </div>
       <figure class="mode-figure" data-zoom>
         <img src="./assets/drawing.webp" width="1280" height="800" alt="Ymd 中的 Excalidraw 画布与手绘流程草图" loading="lazy">
@@ -123,34 +152,34 @@
     <section class="tiles-section" id="features" aria-labelledby="features-title">
       <div class="band-copy reveal">
         <p class="eyebrow">功能</p>
-        <h2 id="features-title">为日常工作台而生。</h2>
+        <h2 id="features-title">为日常工作台而生</h2>
       </div>
       <div class="tiles">
         <div class="tile reveal">
           <h3>从本机目录开始</h3>
-          <p>把常用文档放在「我的文档」，也可以直接打开本机目录和独立文件。</p>
+          <p>把常用文档放在「我的文档」，也可以直接打开本机目录和独立文件</p>
         </div>
         <div class="tile reveal">
           <h3>在多个窗口里工作</h3>
-          <p>从文件菜单新建窗口，或用右键把文档打开到另一个窗口，对照写作。</p>
+          <p>从文件菜单新建窗口，或用右键把文档打开到另一个窗口，对照写作</p>
         </div>
         <div class="tile reveal">
           <h3>公式、图表与代码</h3>
-          <p>KaTeX 公式、Mermaid 图表、PlantUML 和高亮代码块，都在同一份文档里。</p>
+          <p>KaTeX 公式、Mermaid 图表、PlantUML 和高亮代码块，都在同一份文档里</p>
         </div>
         <div class="tile reveal">
           <h3>两个平台，一致体验</h3>
-          <p>为 macOS Apple 芯片和 Windows x64 构建，界面与快捷键保持一致。</p>
+          <p>为 macOS Apple 芯片和 Windows x64 构建，界面与快捷键保持一致</p>
         </div>
       </div>
     </section>
 
     <!-- 下载 -->
-    <section id="download" class="download bg-gray" aria-labelledby="download-title">
+    <section id="download" class="download" aria-labelledby="download-title">
       <div class="band-copy reveal">
         <p class="eyebrow">下载</p>
-        <h2 id="download-title">现在就开始。</h2>
-        <p>Ymd __YMD_VERSION__ 正式版，免费下载。</p>
+        <h2 id="download-title">现在就开始</h2>
+        <p>Ymd __YMD_VERSION__ 正式版，免费下载</p>
         <div class="cta-row">
           <a class="button" href="https://github.com/junyi-deep/Ymd/releases/download/v__YMD_VERSION__/Ymd-__YMD_VERSION__-mac-arm64.dmg">下载 macOS 版<span class="chevron" aria-hidden="true">›</span></a>
           <a class="cta-link" href="https://github.com/junyi-deep/Ymd/releases/download/v__YMD_VERSION__/Ymd-__YMD_VERSION__-win-x64.exe">下载 Windows 版<span class="chevron" aria-hidden="true">›</span></a>
@@ -162,9 +191,9 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <p class="footer-legal">Ymd 是面向 macOS 和 Windows 的本地 Markdown 与 Excalidraw 编辑器。</p>
+      <p class="footer-legal">Ymd 是面向 macOS 和 Windows 的本地 Markdown 与 Excalidraw 编辑器</p>
       <div class="footer-bar">
-        <p>Copyright © 2026 Ymd. 保留所有权利。</p>
+        <p>Copyright © 2026 Ymd. 保留所有权利</p>
         <div class="footer-links">
           <a href="https://github.com/junyi-deep/Ymd">GitHub</a>
           <a href="https://github.com/junyi-deep/Ymd/releases">版本记录</a>
