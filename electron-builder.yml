@@ -30,6 +30,8 @@ mac:
 toolsets:
   nsis: "1.2.1"
 nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
   include: build/installer.nsh
 win:
   asarUnpack:

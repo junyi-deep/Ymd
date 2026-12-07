@@ -2,35 +2,20 @@ param([Parameter(Mandatory)][string]$Version)
 
 $ErrorActionPreference = 'Stop'
 $installer = Resolve-Path "release/Ymd-$Version-win-x64.exe"
-$process = Start-Process -FilePath $installer -ArgumentList '/S','--updated','--force-run' -PassThru
-if (-not $process.WaitForExit(90000) -or $process.ExitCode -ne 0) { throw 'NSIS update did not finish successfully.' }
-
-$installed = Join-Path $env:LOCALAPPDATA 'Programs/Ymd/Ymd.exe'
-if (-not (Test-Path $installed)) { throw 'Ymd was not installed.' }
-$capabilities = 'Software\Ymd\Capabilities'
-$registered = Get-Item 'HKCU:\Software\RegisteredApplications'
-$associations = Get-Item "HKCU:\$capabilities\FileAssociations"
-$openWith = Get-Item 'HKCU:\Software\Classes\.md\OpenWithProgids'
-$command = Get-Item 'HKCU:\Software\Classes\Ymd.Markdown\shell\open\command'
-if ($registered.GetValue('Ymd') -ne $capabilities -or $associations.GetValue('.md') -ne 'Ymd.Markdown' -or
-    $openWith.GetValueNames() -notcontains 'Ymd.Markdown' -or $command.GetValue('') -ne ('"{0}" "%1"' -f $installed)) {
-  throw 'The installer did not register Ymd as a Markdown handler.'
-}
-function Get-InstalledYmd {
-  Get-Process -Name Ymd -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installed }
-}
-$running = $null
-for ($attempt = 0; $attempt -lt 20 -and -not $running; $attempt++) {
-  $running = Get-InstalledYmd | Select-Object -First 1
-  if (-not $running) { Start-Sleep -Seconds 1 }
-}
-if (-not $running) { throw 'NSIS did not restart the installed Ymd.' }
-Get-InstalledYmd | Stop-Process
 
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+public static class InstallerWindow {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string windowClass, string title);
+  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, string text);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+}
 public static class AppWindow {
   [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr window, IntPtr region);
   [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
@@ -74,6 +59,71 @@ public static class AppWindow {
   }
 }
 '@
+
+$location = Join-Path $env:RUNNER_TEMP 'custom install\Ymd'
+$installed = Join-Path $location 'Ymd.exe'
+$occupied = Join-Path $env:RUNNER_TEMP 'Ymd existing files'
+New-Item -ItemType Directory -Force -Path $occupied | Out-Null
+Set-Content -Path (Join-Path $occupied 'keep.md') -Value 'Keep this file'
+
+function Wait-InstallerControl($read, $message, $seconds = 25) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+  do {
+    $control = & $read
+    if ($control) { return $control }
+    Start-Sleep -Milliseconds 200
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw $message
+}
+
+$wizard = Start-Process -FilePath $installer -ArgumentList '/currentuser' -PassThru
+try {
+  $directory = Wait-InstallerControl {
+    $wizard.Refresh()
+    $dialog = $wizard.MainWindowHandle
+    if ($dialog -eq [IntPtr]::Zero) { return }
+    $page = [InstallerWindow]::FindWindowEx($dialog, [IntPtr]::Zero, '#32770', $null)
+    $edit = [InstallerWindow]::GetDlgItem($page, 1019) # NSIS directory edit control.
+    if ($edit -ne [IntPtr]::Zero) { $edit }
+  } 'NSIS did not show the installation directory page.'
+  $dialog = $wizard.MainWindowHandle
+  $accept = [InstallerWindow]::GetDlgItem($dialog, 1)
+  [void][InstallerWindow]::SendMessage($directory, 0x000C, [IntPtr]::Zero, $occupied) # WM_SETTEXT
+  Wait-InstallerControl { -not [InstallerWindow]::IsWindowEnabled($accept) } 'NSIS accepted a directory containing unrelated files.' | Out-Null
+  [void][InstallerWindow]::SendMessage($directory, 0x000C, [IntPtr]::Zero, $location)
+  Wait-InstallerControl { [InstallerWindow]::IsWindowEnabled($accept) } 'NSIS rejected the custom installation directory.' | Out-Null
+  [void][InstallerWindow]::PostMessage($dialog, 0x0111, [IntPtr]::new(1), $accept) # WM_COMMAND, IDOK
+  Wait-InstallerControl {
+    (Test-Path $installed) -and [InstallerWindow]::IsWindowEnabled($accept)
+  } 'NSIS did not finish installing to the custom directory.' 90 | Out-Null
+  [void][InstallerWindow]::PostMessage($dialog, 0x0111, [IntPtr]::new(1), $accept)
+  if (-not $wizard.WaitForExit(25000) -or $wizard.ExitCode -ne 0) { throw 'NSIS install did not exit successfully.' }
+} finally {
+  if (-not $wizard.HasExited) { $wizard.Kill() }
+}
+
+function Get-InstalledYmd {
+  Get-Process -Name Ymd -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installed }
+}
+Wait-InstallerControl { Get-InstalledYmd | Select-Object -First 1 } 'NSIS did not launch Ymd from the chosen directory.' | Out-Null
+Get-InstalledYmd | Stop-Process -PassThru | Wait-Process
+
+# The update has no directory argument. It must use the directory saved by the wizard.
+$process = Start-Process -FilePath $installer -ArgumentList '/S','--updated','--force-run' -PassThru
+if (-not $process.WaitForExit(90000) -or $process.ExitCode -ne 0) { throw 'NSIS update did not finish successfully.' }
+Wait-InstallerControl { Get-InstalledYmd | Select-Object -First 1 } 'NSIS did not restart Ymd from the chosen directory.' | Out-Null
+Get-InstalledYmd | Stop-Process -PassThru | Wait-Process
+
+$capabilities = 'Software\Ymd\Capabilities'
+$registered = Get-Item 'HKCU:\Software\RegisteredApplications'
+$associations = Get-Item "HKCU:\$capabilities\FileAssociations"
+$openWith = Get-Item 'HKCU:\Software\Classes\.md\OpenWithProgids'
+$command = Get-Item 'HKCU:\Software\Classes\Ymd.Markdown\shell\open\command'
+if ($registered.GetValue('Ymd') -ne $capabilities -or $associations.GetValue('.md') -ne 'Ymd.Markdown' -or
+    $openWith.GetValueNames() -notcontains 'Ymd.Markdown' -or $command.GetValue('') -ne ('"{0}" "%1"' -f $installed)) {
+  throw 'The installer did not register Ymd as a Markdown handler at the chosen directory.'
+}
+Write-Output 'Verified installation and silent update at the chosen directory, with Markdown file registration.'
 
 $profile = Join-Path $env:RUNNER_TEMP 'ymd-installed-window'
 $nativeError = Join-Path $env:RUNNER_TEMP 'ymd-installed-window.stderr'
