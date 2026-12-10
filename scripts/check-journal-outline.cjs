@@ -14,7 +14,7 @@ const journals = path.join(profile, '.ymd', 'journals')
 mkdirSync(path.join(documents, 'Folder'), { recursive: true })
 mkdirSync(journals)
 const preferencesFile = path.join(profile, 'preferences.json')
-writeFileSync(preferencesFile, '{"autoCheckUpdates":false,"autoSave":false,"codeBlocks":{"lineNumbers":false},"outlineCodeLineNumbers":true}')
+writeFileSync(preferencesFile, '{"autoCheckUpdates":false,"autoSave":false,"remoteImages":false,"codeBlocks":{"lineNumbers":false},"outlineCodeLineNumbers":true}')
 const day = (age, contents) => {
   const date = new Date()
   date.setDate(date.getDate() - age)
@@ -69,6 +69,7 @@ async function check(window) {
   })()`)
   await click('.journal-nav')
   await wait(() => has('.journal-editor .outline-preview'), 'Today opens in outline mode')
+  assert.equal(JSON.parse(readFileSync(preferencesFile, 'utf8')).remoteImages, true, 'Startup enables remote images for legacy preferences')
   await wait(() => !existsSync(recentBlank), 'The default cleanup removes a blank note within three days')
   for (const file of [today, olderBlank, recentText]) assert.ok(existsSync(file))
   assert.deepEqual(await run("[...document.querySelectorAll('.outline-bullet[data-number]')].map(node => node.dataset.number)"), ['1.', '2.'])
@@ -278,6 +279,11 @@ async function check(window) {
   await input('input[aria-label="搜索设置"]', '空小记')
   assert.equal(await run(`${query('[aria-label="自动清理空小记"]')}.closest('.settings-page').querySelector('h1').textContent`), '存储')
   assert.equal(await run(`${query('[aria-label="自动清理空小记"]')}.closest('.settings-group').previousElementSibling.textContent`), '每日小记')
+  await input('input[aria-label="搜索设置"]', '自动下载网络图片')
+  const remoteImages = '[role="switch"][aria-label="自动下载网络图片"]'
+  assert.equal(await run(`${query(remoteImages)}.getAttribute('aria-checked')`), 'true')
+  await click(remoteImages)
+  await wait(() => JSON.parse(readFileSync(preferencesFile, 'utf8')).remoteImages === false, 'The user can turn remote images off after migration')
   console.log('Verified journal settings, outline editing and code-card shortcuts, scrolling and shared display settings on ' + process.platform)
 }
 

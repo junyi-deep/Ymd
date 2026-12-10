@@ -149,7 +149,7 @@ function normalizePreferences(value: (Omit<Partial<Preferences>, 'journalCleanup
     animations: value?.animations !== false,
     documentTheme: value?.documentTheme === 'paper' || value?.documentTheme === 'mono' ? value.documentTheme : 'classic',
     autoSave: value?.autoSave !== false,
-    remoteImages: value?.remoteImages === true,
+    remoteImages: value?.remoteImages !== false,
     autoCheckUpdates: value?.autoCheckUpdates !== false,
     autoDownloadUpdates: value?.autoDownloadUpdates === true,
     searchEngine: value?.searchEngine && Object.hasOwn(searchEngines, value.searchEngine) ? value.searchEngine : 'google',
@@ -373,6 +373,10 @@ if (primary) void app.whenReady().then(async () => {
   const { data, previous, documents: defaultLibrary, stickers: defaultStickerDirectory } = storage
   sizeFile = path.join(data, 'window-size.json')
   const settings = path.join(data, 'preferences.json')
+  async function writePreferences(value: object) {
+    await writeFile(settings + '.tmp', JSON.stringify({ ...value, remoteImagesDefaultMigrated: true }), { flush: true })
+    await rename(settings + '.tmp', settings)
+  }
   const recentFile = path.join(data, 'recent.json')
   const historyFile = path.join(data, 'document-history.json')
   recovery = new Recovery(path.join(data, 'recovery'))
@@ -407,7 +411,13 @@ if (primary) void app.whenReady().then(async () => {
   let oldProject: unknown
   try {
     const value = JSON.parse(settingsText)
-    preferences = normalizePreferences(value)
+    if (value?.remoteImages === false && value.remoteImagesDefaultMigrated !== true) {
+      const migrated = { ...value, remoteImages: true }
+      preferences = normalizePreferences(migrated)
+      await writePreferences(migrated).catch(error => { console.warn('无法保存网络图片偏好迁移。', error) })
+    } else {
+      preferences = normalizePreferences(value)
+    }
     oldProject = value?.projectDirectory
   } catch {
     preferences = defaultPreferences
@@ -555,8 +565,7 @@ if (primary) void app.whenReady().then(async () => {
   function storePreferences(update: (current: Preferences) => Preferences) {
     const task = preferenceWrite.catch(() => {}).then(async () => {
       const next = update(preferences)
-      await writeFile(settings + '.tmp', JSON.stringify(next), { flush: true })
-      await rename(settings + '.tmp', settings)
+      await writePreferences(next)
       preferences = next
       return next
     })
