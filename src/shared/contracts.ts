@@ -181,7 +181,7 @@ export const defaultPreferences: Preferences = {
   markdownPageWidth: 'normal', outlinePageWidth: 'normal', outlineRemainderVisible: true, mapRemainderVisible: true,
   mapOverview: { visible: false, position: 'left' }, mapDefaults: {},
   codeBlocks: { lineNumbers: false, wrap: false, limitHeight: true },
-  autoSave: true, remoteImages: true, autoCheckUpdates: true, autoDownloadUpdates: false, searchEngine: 'google', shortcuts: {},
+  autoSave: true, remoteImages: false, autoCheckUpdates: true, autoDownloadUpdates: false, searchEngine: 'google', shortcuts: {},
 }
 
 export function attachmentFolderName(input: unknown) {
