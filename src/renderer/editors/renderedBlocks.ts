@@ -1,4 +1,4 @@
-import { EditorState, Facet, StateField, type Range } from '@codemirror/state'
+import { countColumn, EditorState, Facet, StateField, type Range } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
@@ -9,16 +9,20 @@ import { codeButton, codeDisplayButtons, copyCodeButton } from './codeToolbar'
 import { closedCodeFence, codeDisplayOverrides, codeNodeAt, deleteCodeBlock, toggleCodeDisplay } from './markdownCodeEditing'
 import { createCodeLanguagePicker, replaceCodeLanguage } from './codeCard'
 import { MarkdownHtmlPreview } from './markdownHtmlPreview'
-import { markdownBlockFrame } from './markdownBlockFrame'
+import { indentListCode, markdownBlockFrame } from './markdownBlockFrame'
 import { displayMath, mountBlockPreview } from './markdownPreviewMedia'
 import { diagramKind, type PreviewBlockKind } from './renderDiagram'
 
 class RenderedBlock extends WidgetType {
   private cancel?: () => void
   destroy() { this.cancel?.() }
-  constructor(readonly code: string, readonly kind: PreviewBlockKind, readonly readOnly: boolean) { super() }
+  constructor(readonly code: string, readonly kind: PreviewBlockKind, readonly readOnly: boolean,
+    readonly indent = '', readonly marker = '', readonly openingOffset = 0) { super() }
 
-  eq(other: RenderedBlock) { return this.code === other.code && this.kind === other.kind && this.readOnly === other.readOnly }
+  eq(other: RenderedBlock) {
+    return this.code === other.code && this.kind === other.kind && this.readOnly === other.readOnly &&
+      this.indent === other.indent && this.marker === other.marker && this.openingOffset === other.openingOffset
+  }
 
   toDOM(view: EditorView) {
     const figure = document.createElement('figure')
@@ -33,12 +37,14 @@ class RenderedBlock extends WidgetType {
       const pencil = codeButton(this.kind === 'math' ? '编辑公式' : '编辑图表', Pencil, edit)
       pencil.classList.add('mermaid-edit')
       actions.push(pencil)
-      if (this.kind !== 'math') actions.push(codeButton('删除代码块', Trash2, () => deleteCodeBlock(view, view.posAtDOM(figure))))
+      if (this.kind !== 'math') actions.push(codeButton('删除代码块', Trash2, () => deleteCodeBlock(view, view.posAtDOM(figure) + this.openingOffset)))
     }
     this.cancel = mountBlockPreview(figure, this.code, this.kind, view.scrollDOM, {
       actions, editDiagram: this.readOnly ? undefined : edit, measure: () => view.requestMeasure(),
     })
-    return markdownBlockFrame(figure)
+    const frame = markdownBlockFrame(figure)
+    indentListCode(frame, this.indent, this.marker)
+    return frame
   }
 }
 
@@ -62,16 +68,17 @@ function codeLanguageRange(node: SyntaxNode) {
 
 class CodeEditToolbar extends WidgetType {
   constructor(readonly opening: number, readonly info: string, readonly fenced: boolean, readonly deletable: boolean,
-    readonly options: CodeBlockPreferences) { super() }
+    readonly options: CodeBlockPreferences, readonly indent: string) { super() }
 
   eq(other: CodeEditToolbar) {
-    return this.opening === other.opening && this.info === other.info && this.fenced === other.fenced && this.deletable === other.deletable &&
+    return this.indent === other.indent && this.opening === other.opening && this.info === other.info && this.fenced === other.fenced && this.deletable === other.deletable &&
       this.options.lineNumbers === other.options.lineNumbers && this.options.wrap === other.options.wrap
   }
 
   toDOM(view: EditorView) {
     const bar = document.createElement('div')
     bar.className = 'md-code-header md-code-edit-header'
+    if (this.indent) bar.style.marginInlineStart = this.indent
     bar.dataset.codeOpening = String(this.opening)
     bar.setAttribute('role', 'toolbar')
     bar.ariaLabel = '代码块编辑工具栏'
@@ -135,6 +142,11 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
     const last = state.doc.lineAt(node.to)
     const to = closed && !state.sliceDoc(node.to, last.to).trim() ? last.to : node.to
     const from = state.doc.lineAt(node.from)
+    const prefix = state.sliceDoc(from.from, node.from)
+    const inList = node.node.parent?.name === 'ListItem'
+    const columns = inList ? countColumn(prefix, state.tabSize) : 0
+    const indent = columns ? `calc(var(--document-font-size, 16px) * ${columns / 2})` : ''
+    const marker = inList ? prefix.trim().replace(/[-+*](?=\s|$)/g, '•') : ''
     const firstCaret = fenced && atOpening ? node.from : node.from + 1
     const lastCaret = closed ? to - 1 : to
     const inside = !state.readOnly && state.selection.ranges.some(range =>
@@ -146,12 +158,21 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
       const active = state.selection.main
       if (active.from >= node.from && active.to <= to) {
         ranges.push(Decoration.widget({ block: true, side: -1,
-          widget: new CodeEditToolbar(node.from, language, fenced, !fenced || closed, options) }).range(from.from))
+          widget: new CodeEditToolbar(node.from, language, fenced, !fenced || closed, options, indent) }).range(from.from))
         const firstLine = from.number + Number(fenced)
-        for (let number = firstLine; number <= last.number - Number(closed); number++) {
-          const attributes: Record<string, string> = { class: 'md-code-block' + (options.wrap ? ' md-code-wrap' : ' md-code-nowrap') }
-          if (options.lineNumbers) attributes['data-code-line'] = String(number - firstLine + 1)
-          ranges.push(Decoration.line({ attributes }).range(state.doc.line(number).from))
+        for (let number = from.number; number <= last.number; number++) {
+          const line = state.doc.line(number)
+          const attributes: Record<string, string> = {}
+          if (number >= firstLine && number <= last.number - Number(closed)) {
+            attributes.class = 'md-code-block' + (options.wrap ? ' md-code-wrap' : ' md-code-nowrap')
+            if (options.lineNumbers) attributes['data-code-line'] = String(number - firstLine + 1)
+          }
+          if (indent) {
+            // Keep the source prefix editable in the gutter without indenting the code twice.
+            const leading = number === from.number ? columns : Math.min(columns, countColumn(/^[ \t>]*/.exec(line.text)![0], state.tabSize))
+            attributes.style = `margin-inline-start: ${indent}; text-indent: -${leading}ch`
+          }
+          if (attributes.class || indent) ranges.push(Decoration.line({ attributes }).range(line.from))
         }
       }
       return false
@@ -161,19 +182,20 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
     const code = codeText(state, node.node, closed)
     const kind = diagramKind(language)
     if (kind && code.trim()) {
-      ranges.push(Decoration.replace({ block: true, widget: new RenderedBlock(code.trim(), kind, state.readOnly) }).range(node.from, to))
+      const start = inList ? from.from : node.from
+      const widget = new RenderedBlock(code.trim(), kind, state.readOnly, indent, marker, node.from - start)
+      ranges.push(Decoration.replace({ block: true, widget }).range(start, to))
     } else {
-      const prefix = state.sliceDoc(from.from, node.from)
-      const start = /^[ \t>]*$/.test(prefix) ? from.from : node.from
-    const codeStart = blocks[0]?.from ?? (closed && last.number === from.number + 1 ? from.to :
-      state.doc.line(Math.min(from.number + 1, state.doc.lines)).from)
+      const start = inList || /^[ \t>]*$/.test(prefix) ? from.from : node.from
+      const codeStart = blocks[0]?.from ?? (closed && last.number === from.number + 1 ? from.to :
+        state.doc.line(Math.min(from.number + 1, state.doc.lines)).from)
       const editAt = Math.min(Math.max(node.from + 1, codeStart), to - 1)
       const languageRange = codeLanguageRange(node.node)
       const lineOffsets = code.split('\n').map((text, index) => {
         const source = state.doc.line(from.number + Number(fenced) + index)
         return (text && source.text.endsWith(text) ? source.to - text.length : source.from) - start
       })
-      const widget = new CodePreview({ from: start, opening: node.from, editAt, code, language, languageRange, lineOffsets,
+      const widget = new CodePreview({ from: start, opening: node.from, editAt, code, language, languageRange, lineOffsets, indent, marker,
         quoteDepth: (prefix.match(/>/g) ?? []).length }, options, state.readOnly)
       ranges.push(Decoration.replace({ block: true, widget }).range(start, to))
     }

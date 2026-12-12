@@ -15,6 +15,12 @@ const mermaid = ['flowchart LR', '  A[Mermaid Start] --> B[Done]']
 const fence = (language, code) => ['```' + language, ...code, '```']
 const outlineFence = (language, code) => fence(language, code).map((line, index) => (index === 0 ? '- ' : '  ') + line)
 const editableCode = 'const edited = 42'
+const listCode = [
+  '# Lists', '', ...outlineFence('js', ['first()']), '- Parent',
+  '  1. ```js', '     nested()', '     ```',
+  '  2. Next', '     ```js', '     continuation()', '     ```',
+].join('\n')
+writeFileSync(path.join(documents, 'List code.md'), listCode)
 writeFileSync(path.join(documents, 'Diagrams.md'), [
   '# Examples', '', ...fence('javascript title="sample"', ['const edited = 41']), '',
   ...fence('mermaid', mermaid), '', ...fence('plantuml', ['participant Alice', 'Alice -> Bob : Sequence sample']), '',
@@ -135,6 +141,27 @@ async function check(window) {
   await doubleClick(diagram('PlantUML') + ' .mermaid-content svg')
   await wait("Array.from(document.querySelectorAll('.md-code-block .tok-keyword')).some(word => word.textContent === 'participant')",
     'PlantUML syntax highlighting in Markdown')
+
+  await change('List code', 'Markdown')
+  await wait("document.querySelectorAll('.md-code-preview').length === 3", 'Three code cards in lists')
+  const listLayout = await evaluate(`(() => {
+    const cards = [...document.querySelectorAll('.md-code-preview')]
+    return {
+      markers: cards.map(card => card.dataset.listMarker ?? ''),
+      left: cards.map(card => card.getBoundingClientRect().left),
+      extraLines: document.querySelectorAll('.cm-line.md-code-block').length,
+    }
+  })()`)
+  assert.deepEqual(listLayout.markers, ['•', '1.', ''])
+  assert.equal(listLayout.extraLines, 0, 'The list markers share the code cards’ rows')
+  assert.ok(listLayout.left[1] > listLayout.left[0])
+  assert.equal(listLayout.left[2], listLayout.left[1])
+  await click('.md-code-preview[data-list-marker="1."] button[aria-label="编辑代码块"]')
+  await wait("Boolean(document.querySelector('.md-code-edit-header'))", 'The nested card opens in place')
+  await click(activeToolbar + numbers)
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.md-code-edit-header, .cm-line.md-code-block'),
+    element => element.getBoundingClientRect().left)`), Array(4).fill(listLayout.left[1]), 'The toolbar, fences and code stay aligned')
+  assert.equal(await evaluate(view + '.state.doc.toString()'), listCode)
 
   await change('Outline diagrams', '大纲')
   await open('PlantUML', 'FirstClass')

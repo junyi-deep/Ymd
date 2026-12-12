@@ -2,6 +2,7 @@ import { WidgetType, type EditorView } from '@codemirror/view'
 import { Pencil, Trash2 } from 'lucide-react'
 import { codePrefixAtPoint, createCodeLanguagePicker, paintCode, replaceCodeLanguage } from './codeCard'
 import { codeButton, codeDisplayButtons, copyCodeButton } from './codeToolbar'
+import { indentListCode } from './markdownBlockFrame'
 import { deleteCodeBlock, toggleCodeDisplay } from './markdownCodeEditing'
 import type { CodeBlockPreferences } from '../../shared/contracts'
 
@@ -13,6 +14,8 @@ interface CodeBlock {
   language: string
   languageRange?: { from: number; to: number }
   lineOffsets: number[]
+  indent: string
+  marker: string
   quoteDepth: number
 }
 
@@ -29,6 +32,7 @@ export class CodePreview extends WidgetType {
   eq(other: CodePreview) {
     return this.block.from === other.block.from && this.block.opening === other.block.opening && this.block.editAt === other.block.editAt &&
       this.block.languageRange?.from === other.block.languageRange?.from && this.block.languageRange?.to === other.block.languageRange?.to &&
+      this.block.indent === other.block.indent && this.block.marker === other.block.marker &&
       this.block.lineOffsets.every((offset, index) => offset === other.block.lineOffsets[index]) &&
       this.block.code === other.block.code && this.block.language === other.block.language && this.block.quoteDepth === other.block.quoteDepth &&
       this.readOnly === other.readOnly && this.options.wrap === other.options.wrap && this.options.lineNumbers === other.options.lineNumbers &&
@@ -41,7 +45,8 @@ export class CodePreview extends WidgetType {
     figure.className = 'md-code-preview'
     figure.dataset.wrap = String(this.options.wrap)
     figure.dataset.limitHeight = String(this.options.limitHeight)
-    if (quoteDepth) figure.style.paddingInlineStart = Math.min(44, 11 * quoteDepth) + 'px'
+    indentListCode(figure, this.block.indent, this.block.marker)
+    if (quoteDepth && !this.block.indent) figure.style.paddingInlineStart = Math.min(44, 11 * quoteDepth) + 'px'
     const toolbar = document.createElement('div')
     toolbar.className = 'md-code-header'
     toolbar.dataset.codeOpening = String(opening)

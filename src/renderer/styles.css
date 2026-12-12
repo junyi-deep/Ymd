@@ -280,7 +280,7 @@ kbd { color: var(--muted); font-family: inherit; font-size: .9em; white-space: n
 .markdown-surface .md-quote { border-left: 1px solid var(--selected); padding-left: 11px; color: var(--muted); }
 .markdown-surface .md-rule { background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat; }
 .md-link { color: var(--link); text-decoration: underline; text-underline-offset: .17em; }
-.md-bullet { display: inline-block; width: .7em; }
+.md-bullet { display: inline-block; width: .7em; text-indent: 0; }
 .md-metadata { margin: 5px 0 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); }
 .md-metadata > :first-child { color: var(--muted); font-size: .78em; font-weight: 620; }
 .md-metadata button:hover { color: var(--link); }
@@ -874,6 +874,10 @@ dialog button.primary { background: var(--accent); color: var(--accent-ink); }
 .markdown-table-widget code { padding: 0 .18em; background: var(--soft); }
 @media print { .markdown-table-widget[data-editable] { padding-top: 0; } .markdown-table-widget button { display: none; } }
 
+.markdown-surface [data-list-marker] { position: relative; }
+.markdown-surface [data-list-marker]::before {
+  content: attr(data-list-marker); position: absolute; inset-inline-end: calc(100% + .3em); top: 5px; white-space: pre;
+}
 .md-code-preview { margin: 0; padding-block: 4px; min-width: 0; }
 .md-code-header {
   display: flex; align-items: center; gap: 3px; min-height: 31px; padding: 2px 7px 2px 11px;
@@ -1040,7 +1044,7 @@ dialog footer .conflict-overwrite { background: #9b3438; color: #fff; }
 .markdown-surface .cm-line.md-code-nowrap { white-space: pre; overflow-wrap: normal; word-break: normal; }
 .markdown-surface .cm-line.md-code-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown-surface .cm-line[data-code-line] { position: relative; padding-inline-start: 4ch; }
-.cm-line[data-code-line]::before { position: absolute; inset-inline-start: 0; width: 3ch; text-align: end; content: attr(data-code-line); color: var(--muted); user-select: none; pointer-events: none; }
+.cm-line[data-code-line]::before { text-indent: 0; position: absolute; inset-inline-start: 0; width: 3ch; text-align: end; content: attr(data-code-line); color: var(--muted); user-select: none; pointer-events: none; }
 .md-code-header [data-code-option][aria-pressed="true"] { background: var(--selected); color: var(--link); }
 .outline-code-edit .cm-editor { min-height: 40px; max-height: min(60vh, 580px); }
 .md-code-preview[data-limit-height="false"] > .md-code-body,

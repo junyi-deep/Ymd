@@ -5,3 +5,9 @@ export function markdownBlockFrame(content?: HTMLElement) {
   if (content) frame.append(content)
   return frame
 }
+
+export function indentListCode(element: HTMLElement, indent: string, marker: string) {
+  if (!indent) return
+  element.style.marginInlineStart = indent
+  if (marker) element.dataset.listMarker = marker
+}
