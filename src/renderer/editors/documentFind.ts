@@ -107,7 +107,7 @@ export function createDocumentFindPanel(initial: SearchQuery, actions: FindActio
   }
 
   dom.addEventListener('keydown', event => {
-    if (event.isComposing) return
+    if (event.isComposing || event.keyCode === 229) return
     if (actions.keydown(event)) event.preventDefault()
     else if (event.key === 'Enter' && (event.target === search || event.target === replacement)) {
       event.preventDefault()

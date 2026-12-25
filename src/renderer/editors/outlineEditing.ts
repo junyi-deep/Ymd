@@ -19,7 +19,31 @@ export function openOutline(session: OutlineSession | undefined, text: string): 
 }
 
 export function flattenBlocks(blocks: Block[], collapsed?: Set<string>): Block[] {
-  return blocks.flatMap(block => [block, ...(collapsed?.has(block.id) ? [] : flattenBlocks(block.children, collapsed))])
+  const result: Block[] = []
+  function visit(nodes: Block[]) {
+    for (const block of nodes) {
+      result.push(block)
+      if (block.children.length && !collapsed?.has(block.id)) visit(block.children)
+    }
+  }
+  visit(blocks)
+  return result
+}
+
+export function outlineLayout(blocks: Block[], collapsed: Set<string>) {
+  const visible: Block[] = []
+  let maxDepth = 0, visibleDepth = 0, allExpanded = true
+  function visit(nodes: Block[], depth: number, shown: boolean) {
+    maxDepth = Math.max(maxDepth, depth)
+    if (shown) visibleDepth = Math.max(visibleDepth, depth)
+    else allExpanded = false
+    for (const node of nodes) {
+      if (shown) visible.push(node)
+      if (node.children.length) visit(node.children, depth + 1, shown && !collapsed.has(node.id))
+    }
+  }
+  if (blocks.length) visit(blocks, 1, true)
+  return { visible, maxDepth, visibleDepth, allExpanded }
 }
 
 export function blockPath(blocks: Block[], id: string): Block[] {
@@ -47,7 +71,7 @@ export function selectedTextBranches(blocks: Block[], ranges: readonly OutlineCa
 
 export function editBlockText(blocks: Block[], id: string, text: string): Block[] | undefined {
   for (const [index, block] of blocks.entries()) {
-    const children = block.id === id ? undefined : editBlockText(block.children, id, text)
+    const children = block.id === id || !block.children.length ? undefined : editBlockText(block.children, id, text)
     if (block.id !== id && !children) continue
     const next = blocks.slice()
     next[index] = children ? { ...block, children } : { ...block, text }

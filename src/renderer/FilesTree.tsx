@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Minus, Plus, Shapes, Trash2 } from 'lucide-react'
 import { RenameInput } from './RenameInput'
 import type { Entry } from '../shared/contracts'
@@ -23,7 +23,7 @@ export interface TreeRename {
   cancel: () => void
 }
 
-export function FileTreeRow({ entry, depth, selected, menuOpen, open, onClick, onMenu, onCreate, checked, onCheck, rename, drag, onExpand, onDelete, onRemove, reorderable = false }: {
+export function FileTreeRow({ entry, depth, selected, menuOpen, open, onClick, onMenu, onRename, onCreate, checked, onCheck, rename, drag, onExpand, onDelete, onRemove, reorderable = false }: {
   entry: Entry
   depth: number
   selected?: boolean
@@ -31,6 +31,7 @@ export function FileTreeRow({ entry, depth, selected, menuOpen, open, onClick, o
   open?: boolean
   onClick: (event: MouseEvent<HTMLButtonElement>) => void
   onMenu: (x: number, y: number) => void
+  onRename?: (entry: Entry) => void
   onCreate?: (x: number, y: number) => void
   checked?: boolean
   onCheck?: () => void
@@ -88,7 +89,16 @@ export function FileTreeRow({ entry, depth, selected, menuOpen, open, onClick, o
     {checked !== undefined && folder && <button type="button" className="icon-button tree-batch-folder"
       aria-label={(open ? '收起 ' : '展开 ') + entry.name} aria-expanded={open} onClick={onExpand}>{glyph}</button>}
     {rename ? <div className="tree-row tree-rename">{glyph}<RenameInput label="新名称" {...rename} /></div> :
-      <button className="tree-row" title={entry.name} aria-expanded={folder && checked === undefined ? open : undefined}
+      <button className="tree-row" title={entry.name} aria-current={selected ? 'page' : undefined}
+        data-tip={folder && checked === undefined ? (open ? '收起 ' : '展开 ') + entry.name : undefined} aria-expanded={folder && checked === undefined ? open : undefined}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return
+          if (event.key === 'F2' && onRename) { event.preventDefault(); onRename(entry) }
+          if (folder && onExpand && ((event.key === 'ArrowRight' && !open) || (event.key === 'ArrowLeft' && open))) {
+            event.preventDefault()
+            onExpand()
+          }
+        }}
         draggable={!!drag} onDragStart={event => {
           if (!drag) return
           drag.start(entry, reorderable)
@@ -129,6 +139,7 @@ interface Props {
   reorderable?: boolean
   onCreate?: EntryAction
   onMenu: EntryAction
+  onRename?: (entry: Entry) => void
   selection?: ReadonlyMap<string, Entry>
   rename?: TreeRename
   drag?: TreeDrag
@@ -136,10 +147,11 @@ interface Props {
 }
 
 export function FilesTree({ directory, active, menuPath, revision, depth = 0, expanded = false, expandedPaths, hiddenPaths, onToggle,
-  onOpen, onExpand, onCreate, onMenu, selection, onSelect, rename, drag, onDelete, onRemove, reorderable }: Props) {
+  onOpen, onExpand, onCreate, onMenu, onRename, selection, onSelect, rename, drag, onDelete, onRemove, reorderable }: Props) {
   const open = expanded || expandedPaths.has(directory.path)
   const [entries, setEntries] = useState<Entry[]>()
   const [error, setError] = useState(false)
+  const [retry, setRetry] = useState(0)
   const toggleOpen = () => {
     if (!open) onExpand?.(directory)
     onToggle(directory, !open)
@@ -148,6 +160,7 @@ export function FilesTree({ directory, active, menuPath, revision, depth = 0, ex
   useEffect(() => {
     if (!open) return
     let alive = true
+    setError(false)
     window.desktop.list(directory.path).then(result => {
       if (alive) {
         setEntries(result)
@@ -155,10 +168,11 @@ export function FilesTree({ directory, active, menuPath, revision, depth = 0, ex
       }
     }, () => { if (alive) setError(true) })
     return () => { alive = false }
-  }, [directory.path, open, revision])
+  }, [directory.path, open, revision, retry])
 
+  const visible = hiddenPaths?.size ? entries?.filter(entry => !hiddenPaths.has(entry.path)) : entries
   return <>
-    {!expanded && <FileTreeRow entry={directory} depth={depth} open={open} menuOpen={menuPath === directory.path}
+    {!expanded && <FileTreeRow entry={directory} depth={depth} open={open} onRename={onRename} menuOpen={menuPath === directory.path}
       rename={rename?.path === directory.path ? rename : undefined}
       drag={selection ? undefined : drag} onExpand={toggleOpen} reorderable={reorderable}
       onDelete={onDelete && (() => onDelete(directory))} onRemove={onRemove && (() => onRemove(directory))}
@@ -168,15 +182,15 @@ export function FilesTree({ directory, active, menuPath, revision, depth = 0, ex
         if (!open) onToggle(directory, true)
         onCreate(directory, x, y)
       })} />}
-    {open && (error ? <p className="tree-empty">无法读取目录</p> :
-      !entries ? <p className="tree-empty">正在读取…</p> : !entries.length ? (
-        expanded && <p className="tree-empty">还没有文档</p>
-      ) : entries.filter(entry => !hiddenPaths?.has(entry.path)).map(entry => {
+    {open && (error ? <p className="tree-empty" role="alert">无法读取目录 <button onClick={() => setRetry(value => value + 1)}>重试</button></p> :
+      !visible ? <p className="tree-empty">正在读取…</p> : !visible.length ? (
+        <p className="tree-empty" style={{ marginInlineStart: expanded ? 9 : 26 }}>{expanded ? '还没有文档' : '空文件夹'}</p>
+      ) : renderEntries(visible, [active, menuPath, rename?.path], entry => {
         const level = expanded ? depth : depth + 1
         return entry.kind === 'directory'
           ? <FilesTree key={entry.path} directory={entry} depth={level}
-            {...{ active, menuPath, revision, expandedPaths, hiddenPaths, onToggle, onOpen, onExpand, onCreate, onMenu, selection, onSelect, rename, drag, onDelete, onRemove }} />
-          : <FileTreeRow key={entry.path} depth={level} entry={entry} selected={entry.path === active} menuOpen={menuPath === entry.path}
+            {...{ active, menuPath, revision, expandedPaths, hiddenPaths, onToggle, onOpen, onExpand, onCreate, onMenu, onRename, selection, onSelect, rename, drag, onDelete, onRemove }} />
+          : <FileTreeRow key={entry.path} depth={level} entry={entry} onRename={onRename} selected={entry.path === active} menuOpen={menuPath === entry.path}
             drag={selection ? undefined : drag}
             onDelete={onDelete && (() => onDelete(entry))} onRemove={onRemove && (() => onRemove(entry))}
             rename={rename?.path === entry.path ? rename : undefined}
@@ -185,4 +199,45 @@ export function FilesTree({ directory, active, menuPath, revision, depth = 0, ex
             onMenu={(x, y) => onMenu(entry, x, y)} />
       }))}
   </>
+}
+
+// Only consecutive file rows have fixed height. Keep directories mounted so
+// expanding a nested branch never invalidates the offsets of its neighbours.
+const pageSize = 32
+function renderEntries(entries: Entry[], retained: (string | undefined)[], render: (entry: Entry) => ReactNode) {
+  if (entries.length < pageSize * 4) return entries.map(render)
+  const children: ReactNode[] = []
+  for (let start = 0; start < entries.length;) {
+    if (entries[start].kind === 'directory') {
+      children.push(render(entries[start++]))
+      continue
+    }
+    let end = start + 1
+    while (end < entries.length && end < start + pageSize && entries[end].kind !== 'directory') end++
+    const page = entries.slice(start, end)
+    children.push(<FilePage key={'page:' + start} entries={page} render={render}
+      retained={start === 0 || end === entries.length || page.some(item => retained.includes(item.path))} />)
+    start = end
+  }
+  return children
+}
+
+function FilePage({ entries, render, retained }: { entries: Entry[]; render: (entry: Entry) => ReactNode; retained: boolean }) {
+  const root = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  useEffect(() => {
+    const element = root.current!
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+      root: element.closest('.sidebar-scroll'), rootMargin: '850px 0px',
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return <div className="tree-page" ref={root} style={{ height: 'calc(var(--file-row-height) * ' + entries.length + ')' }}
+    onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}
+    onDragStart={() => setDragging(true)} onDragEnd={() => setDragging(false)}>
+    {(near || retained || focused || dragging) && entries.map(render)}
+  </div>
 }

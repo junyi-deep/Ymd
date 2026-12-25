@@ -23,19 +23,26 @@ export function MarkdownMenu({ items, close, point, anchor, upward = false, nati
   formatting?: boolean
 }) {
   const root = useRef<HTMLDivElement>(null)
+  const opener = useRef(document.activeElement)
   const [stack, setStack] = useState<MenuItem[]>([])
   const visible = stack.at(-1)?.children ?? items
   const swatches = stack.at(-1)?.swatches
   const grid = formatting && !stack.length
   useLayoutEffect(() => {
     const menu = root.current
-    menu?.focus({ preventScroll: true })
-    if (point && menu) {
+    if (!menu) return
+    menu.focus({ preventScroll: true })
+    menu.scrollTop = 0
+    if (!point) return
+    const position = () => {
       const box = menu.getBoundingClientRect()
       menu.style.left = Math.max(5, Math.min(point.x, window.innerWidth - box.width - 5)) + 'px'
       menu.style.top = Math.max(5, Math.min(point.y, window.innerHeight - box.height - 5)) + 'px'
     }
-  }, [stack, point])
+    position()
+    window.addEventListener('resize', position)
+    return () => window.removeEventListener('resize', position)
+  }, [stack, point?.x, point?.y])
 
   useEffect(() => {
     const outer = (event: PointerEvent) => {
@@ -64,12 +71,14 @@ export function MarkdownMenu({ items, close, point, anchor, upward = false, nati
   return <div ref={root} className={`document-menu${point ? ' position-fixed' : ''}${upward ? ' upward' : ''}${nativeStyle ? ' native-context' : ''}${formatting ? ' formatting-menu' : ''}`}
     role="menu" tabIndex={-1} onKeyDown={event => {
       event.stopPropagation()
+      if (event.key === 'Tab') { close(); return }
       if (event.key === 'Escape') {
         event.preventDefault()
         if (stack.length) setStack(current => current.slice(0, -1))
         else {
           const trigger = anchor ?? root.current?.parentElement?.querySelector<HTMLButtonElement>(':scope > button')
-          trigger?.focus()
+          const previous = trigger ?? opener.current
+          if (previous instanceof HTMLElement) previous.focus({ preventScroll: true })
           close()
         }
         return

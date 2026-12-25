@@ -86,21 +86,27 @@ export function remapCopiedLinks(tree: MapData, source: string, destination: str
   visit(tree)
 }
 
-export function listBacklinks(sheets: { id: string; title: string; tree: MapData }[], target: TopicLink) {
-  const links: { label: string; target: TopicLink }[] = []
+export type BacklinkIndex = Map<string, { label: string; target: TopicLink }[]>
+
+export function indexBacklinks(sheets: { id: string; title: string; tree: MapData }[], target: Pick<TopicLink, 'document' | 'sheet'>) {
+  const links: BacklinkIndex = new Map()
   for (const sheet of sheets) {
     function add(data: MapData['data'], uid: string) {
       const link = readTopicLink(data.hyperlink)
-      if (link?.bidirectional && link.document === target.document && link.sheet === target.sheet && link.topic === target.topic) {
-        links.push({ label: sheet.title + ' · ' + (data.text?.replace(/\s+/g, ' ').trim() || '未命名主题'),
+      if (link?.bidirectional && link.document === target.document && link.sheet === target.sheet && link.topic) {
+        const sources = links.get(link.topic) ?? []
+        sources.push({ label: sheet.title + ' · ' + (data.text?.replace(/\s+/g, ' ').trim() || '未命名主题'),
           target: { sheet: sheet.id, topic: uid } })
+        links.set(link.topic, sources)
       }
     }
     function visit(node: MapData) {
       const { uid } = node.data
       if (uid) {
         add(node.data, uid)
-        for (const { data } of readCallouts(node.data.ymdCallouts)) add(data, calloutTopicId(uid, data.uid))
+        if (node.data.ymdCallouts) {
+          for (const { data } of readCallouts(node.data.ymdCallouts)) add(data, calloutTopicId(uid, data.uid))
+        }
       }
       node.children?.forEach(visit)
     }

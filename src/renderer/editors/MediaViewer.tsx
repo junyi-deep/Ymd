@@ -33,6 +33,7 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
   const [thumbnail, setThumbnail] = useState<Size>(defaultThumbnail)
   const [thumbnailSide, setThumbnailSide] = useState<'left' | 'right'>('right')
   const thumbnailDrag = useRef<{ x: number; y: number; width: number; height: number } | undefined>(undefined)
+  const thumbnailGrab = useRef<Point>({ x: 0, y: 0 })
   const drag = useRef<{ pointer: number; start: Point; location: Point; crop?: Point } | undefined>(undefined)
   const fit = size ? Math.min(request.type === 'diagram' ? 2 : 1, Math.max(1, frame.width - 48) / size.width, Math.max(1, frame.height - 48) / size.height) : 1
   const scale = fit * zoom
@@ -54,19 +55,35 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
     return () => observer.disconnect()
   }, [])
 
+  useLayoutEffect(() => {
+    if (source !== request.src) return () => URL.revokeObjectURL(source)
+  }, [source, request.src])
+
   function resetView() { setZoom(1); setLocation(center) }
-  function resize(factor: number) {
-    setLocation(actual)
-    setZoom(value => clip(value * factor, .3, 12))
+  function resize(factor: number, anchor?: Point) {
+    const next = clip(zoom * factor, .3, 12)
+    if (next === zoom) return
+    const shift = 1 - zoom / next
+    setLocation(anchor ? {
+      x: actual.x + (anchor.x - frame.width / 2) / width * shift,
+      y: actual.y + (anchor.y - frame.height / 2) / height * shift,
+    } : actual)
+    setZoom(next)
   }
   function point(event: PointerEvent<HTMLDivElement>) {
     const box = event.currentTarget.getBoundingClientRect()
     return { x: event.clientX - box.left, y: event.clientY - box.top }
   }
   function convert(event: Point) { return { x: clip((event.x - left) / width), y: clip((event.y - top) / height) } }
-  function navigateThumb(event: PointerEvent<HTMLDivElement>) {
-    const local = point(event)
-    setLocation({ x: clip(local.x / event.currentTarget.clientWidth), y: clip(local.y / event.currentTarget.clientHeight) })
+  function navigateThumb(event: PointerEvent<HTMLDivElement>, start = false) {
+    const box = event.currentTarget.getBoundingClientRect()
+    const x = (event.clientX - box.left) / box.width
+    const y = (event.clientY - box.top) / box.height
+    if (start) {
+      const inside = Math.abs(x - actual.x) <= marginX && Math.abs(y - actual.y) <= marginY
+      thumbnailGrab.current = inside ? { x: x - actual.x, y: y - actual.y } : { x: 0, y: 0 }
+    }
+    setLocation({ x: clip(x - thumbnailGrab.current.x), y: clip(y - thumbnailGrab.current.y) })
   }
 
   async function bitmap(crop?: CropArea, rotate = false) {
@@ -80,12 +97,16 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
     const canvas = document.createElement('canvas')
     canvas.width = rotate ? bounds.height : bounds.width
     canvas.height = rotate ? bounds.width : bounds.height
-    const context = canvas.getContext('2d')
-    if (!context) throw new Error('无法生成图片。')
-    if (rotate) { context.translate(canvas.width, 0); context.rotate(Math.PI / 2) }
-    context.drawImage(image, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
-    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob =>
-      blob ? resolve(blob) : reject(new Error('无法生成图片。')), 'image/png'))
+    try {
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('无法生成图片。')
+      if (rotate) { context.translate(canvas.width, 0); context.rotate(Math.PI / 2) }
+      context.drawImage(image, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
+      return await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob =>
+        blob ? resolve(blob) : reject(new Error('无法生成图片。')), 'image/png'))
+    } finally {
+      canvas.width = canvas.height = 0
+    }
   }
 
   async function work(action: () => Promise<void>) {
@@ -99,13 +120,8 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
   function transform(crop?: CropArea, rotate = false) {
     void work(async () => {
       const blob = await bitmap(crop, rotate)
-      const encoded = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = reject
-        reader.readAsDataURL(blob)
-      })
-      setSource(encoded)
+      if (!modal.current) return
+      setSource(URL.createObjectURL(blob))
       setArea(undefined)
       setCropping(false)
       resetView()
@@ -150,7 +166,7 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
       {request.type === 'image' && <>
         <button type="button" className="tool-button" aria-pressed={cropping} disabled={busy || !size} onClick={() => { setCropping(!cropping); setArea(undefined) }}><Crop size={15} />裁剪</button>
         <button type="button" className="icon-button" aria-label="顺时针旋转" disabled={busy || cropping || !size} onClick={() => transform(undefined, true)}><RotateCw size={15} /></button>
-        {edited && <button type="button" className="icon-button" aria-label="恢复原图" onClick={() => { setSource(request.src); setArea(undefined); setCropping(false); resetView() }}><RotateCcw size={15} /></button>}
+        {edited && <button type="button" className="icon-button" disabled={busy} aria-label="恢复原图" onClick={() => { setSource(request.src); setArea(undefined); setCropping(false); resetView() }}><RotateCcw size={15} /></button>}
       </>}
       <span className="media-toolbar-spacer" />
       {cropping ? <button type="button" className="tool-button" disabled={busy || !area} onClick={() => transform(area)}>应用裁剪</button> : <>
@@ -159,7 +175,13 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
       </>}
     </div>
     <div className="media-stage" ref={viewport} tabIndex={0} aria-label="图片画布" data-cropping={cropping}
-      onWheel={event => resize(event.deltaY < 0 ? 1.18 : 1 / 1.18)}
+      onWheel={event => {
+        if (!size || !event.deltaY) return
+        const box = event.currentTarget.getBoundingClientRect()
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? frame.height : 1
+        const delta = clip(event.deltaY * unit, -120, 120)
+        resize(Math.exp(-delta / 520), { x: event.clientX - box.left, y: event.clientY - box.top })
+      }}
       onKeyDown={event => {
         const moves: Record<string, Point> = { ArrowLeft: { x: -.06, y: 0 }, ArrowRight: { x: .06, y: 0 },
           ArrowUp: { x: 0, y: -.06 }, ArrowDown: { x: 0, y: .06 } }
@@ -177,9 +199,9 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={event => {
-        const now = point(event)
         const current = drag.current
         if (!current || current.pointer !== event.pointerId) return
+        const now = point(event)
         if (current.crop) setArea({ start: current.crop, end: convert(now) })
         else setLocation({ x: current.location.x - (now.x - current.start.x) / width,
           y: current.location.y - (now.y - current.start.y) / height })
@@ -194,7 +216,7 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
       {size && !cropping && <div className="media-thumb-frame" data-side={thumbnailSide} style={thumbBounds}>
         <div className="media-thumb" role="group" aria-label="缩略图导航" tabIndex={0}
           style={{ width: tw, height: th }}
-          onPointerDown={event => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); navigateThumb(event) }}
+          onPointerDown={event => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); navigateThumb(event, true) }}
           onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) navigateThumb(event) }}>
           <img src={source} alt="" draggable={false} />
           <span style={{ left: (actual.x - marginX) * tw, top: (actual.y - marginY) * th, width: 2 * marginX * tw, height: 2 * marginY * th }} />

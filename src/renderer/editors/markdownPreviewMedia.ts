@@ -60,10 +60,11 @@ export function createMarkdownImage(file: string, { label, source, title, sizing
 
 export const displayMath = /^\$\$[ \t]*\n([\s\S]+)\n\$\$[ \t]*$/
 
-async function renderBlockPreview(content: HTMLElement, code: string, kind: PreviewBlockKind) {
-  if (kind !== 'math') content.innerHTML = await renderDiagram(kind, code)
+async function renderBlockPreview(content: HTMLElement, code: string, kind: PreviewBlockKind, signal: AbortSignal) {
+  if (kind !== 'math') content.innerHTML = await renderDiagram(kind, code, signal)
   else {
     const [katex] = await Promise.all([import('katex'), import('katex/dist/katex.min.css')])
+    signal.throwIfAborted()
     katex.default.render(code, content, { displayMode: true, trust: false, maxExpand: 1000 })
   }
 }
@@ -72,19 +73,21 @@ const observers = new WeakMap<Element, { observer: IntersectionObserver; jobs: M
 
 function scheduleBlockPreview(content: HTMLElement, code: string, kind: PreviewBlockKind, root: Element | null,
   ready?: () => void, failed?: (error: unknown) => void) {
-  let current = true
+  const controller = new AbortController()
+  const { signal } = controller
   const run = () => {
+    if (signal.aborted || !content.isConnected) return
     // Render into a detached element so completed jobs from recycled widgets cannot change the visible document.
     const output = document.createElement('div')
-    void renderBlockPreview(output, code, kind).then(() => {
-      if (!current || !content.isConnected) return
+    void renderBlockPreview(output, code, kind, signal).then(() => {
+      if (signal.aborted || !content.isConnected) return
       content.replaceChildren(...output.childNodes)
       ready?.()
-    }, error => { if (current && content.isConnected) failed?.(error) })
+    }, error => { if (!signal.aborted && content.isConnected) failed?.(error) })
   }
   if (!root) {
-    queueMicrotask(() => { if (current) run() })
-    return () => { current = false }
+    queueMicrotask(run)
+    return () => controller.abort()
   }
   let group = observers.get(root)
   if (!group) {
@@ -104,7 +107,7 @@ function scheduleBlockPreview(content: HTMLElement, code: string, kind: PreviewB
   group.jobs.set(content, run)
   group.observer.observe(content)
   return () => {
-    current = false
+    controller.abort()
     group.observer.unobserve(content)
     group.jobs.delete(content)
     if (group.jobs.size === 0 && observers.get(root) === group) observers.delete(root)

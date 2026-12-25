@@ -282,6 +282,7 @@ export interface Desktop {
   gitHistory(path: string): Promise<GitFileHistory | null>
   gitVersion(path: string, commit: string): Promise<GitFileVersion>
   readDocumentState(path: string): Promise<DocumentFile | null>
+  readDocumentState(path: string, knownVersion: string): Promise<DocumentFile | 'unchanged' | null>
   watchDocuments(paths: string[]): Promise<void>
   newWindow(path?: string): Promise<void>
   onDocumentChanged(callback: (path: string) => void): () => void

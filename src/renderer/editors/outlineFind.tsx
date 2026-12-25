@@ -67,9 +67,18 @@ function replaceMatches(query: SearchQuery, blocks: Block[], projection: Project
   const bom = projection.before.startsWith('\uFEFF') ? '\uFEFF' : ''
   const before = bom + update('before', projection.before.slice(bom.length), projection.newline)
   const after = update('after', projection.after, projection.newline)
-  const updateBlocks = (nodes: Block[]): Block[] => nodes.map(block => ({
-    ...block, text: update(block.id, block.text), children: updateBlocks(block.children),
-  }))
+  function updateBlocks(nodes: Block[]): Block[] {
+    let changed: Block[] | undefined
+    for (let index = 0; index < nodes.length; index++) {
+      const block = nodes[index]
+      const text = update(block.id, block.text)
+      const children = block.children.length ? updateBlocks(block.children) : block.children
+      if (text === block.text && children === block.children) continue
+      changed ??= nodes.slice()
+      changed[index] = { ...block, text, children }
+    }
+    return changed ?? nodes
+  }
   return { blocks: updateBlocks(blocks), projection: { ...projection, before, after } }
 }
 
@@ -90,6 +99,7 @@ export function useOutlineFind(options: Options) {
   const [shown, setShown] = useState<Match>()
   const active = useRef<Match | undefined>(undefined)
   const query = useRef(new SearchQuery({ search: '' }))
+  const cache = useRef<{ blocks: Block[]; projection: Projection; matches: Match[] } | undefined>(undefined)
   const panel = useRef<ReturnType<typeof createDocumentFindPanel> | undefined>(undefined)
   const previousFind = useRef(options.find)
 
@@ -99,9 +109,18 @@ export function useOutlineFind(options: Options) {
     setShown(match)
   }
 
+  // Documents and their projections are immutable across edits. F3 and
+  // Shift+F3 can reuse the search until either the source or query changes.
+  function results({ blocks, projection }: Pick<Options, 'blocks' | 'projection'>) {
+    if (cache.current?.blocks !== blocks || cache.current.projection !== projection) {
+      cache.current = { blocks, projection, matches: findMatches(query.current, blocks, projection) }
+    }
+    return cache.current.matches
+  }
+
   function snapshot() {
     const { blocks, projection } = current.current
-    const matches = findMatches(query.current, blocks, projection)
+    const matches = results(current.current)
     const selected = active.current
     const index = selected ? matches.findIndex(match => match.key === selected.key && match.from === selected.from && match.to === selected.to) : -1
     return { blocks, projection, matches, index }
@@ -120,19 +139,20 @@ export function useOutlineFind(options: Options) {
     if (!all && (index < 0 || matches[index].precise === false)) { navigate(false); return }
     const changed = replaceMatches(query.current, blocks, projection, all ? matches : [matches[index]])
     current.current.apply(changed.blocks, changed.projection)
-    if (all) { show(); return }
+    if (all) { cache.current = undefined; show(); return }
 
     const replaced = matches[index]
     const inserted = normalize(replacement(query.current, replaced)).length
     const end = replaced.from + (replaced.from === replaced.to && !inserted ? 1 : inserted)
     const nextPart = matches.slice(index + 1).find(match => match.key !== replaced.key)?.key
-    const remaining = findMatches(query.current, changed.blocks, changed.projection)
+    const remaining = results(changed)
     const next = remaining.find(match => match.key === replaced.key && match.from >= end)
       ?? remaining.find(match => match.key === nextPart)
     show(next ?? remaining[0])
   }
 
   function close() {
+    cache.current = undefined
     panel.current?.dom.remove()
     panel.current = undefined
     show()
@@ -166,7 +186,10 @@ export function useOutlineFind(options: Options) {
           const prior = query.current
           query.current = value
           if (prior.search !== value.search || prior.caseSensitive !== value.caseSensitive ||
-              prior.wholeWord !== value.wholeWord || prior.regexp !== value.regexp) show()
+              prior.wholeWord !== value.wholeWord || prior.regexp !== value.regexp) {
+            cache.current = undefined
+            show()
+          }
         },
         navigate, replace, close, keydown,
       })
@@ -180,7 +203,10 @@ export function useOutlineFind(options: Options) {
     if (shown) current.current.root.current?.querySelector('.outline-find-source mark')?.scrollIntoView({ block: 'center', inline: 'nearest' })
   }, [shown])
 
-  return { match: shown, keydown, clearMatch: () => { if (active.current) show() } }
+  return { match: shown, keydown, clearMatch: () => {
+    cache.current = undefined
+    if (active.current) show()
+  } }
 }
 
 export function OutlineFindSource({ source, match, excerpt }: { source: string; match: Match; excerpt?: boolean }) {

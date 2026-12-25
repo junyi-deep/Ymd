@@ -2,7 +2,7 @@ import { decodeImportedTopic, loadMapAppearance, restoreFloating, restoreMapStyl
   type MapAppearance, type MapData, type MapSheet } from './mapAppearance'
 import { readAudioNote } from './mapAudio'
 import { projectList, type Block } from './listProjection'
-import { listBacklinks, mainSheetId, type TopicLink } from './mapTopicLinks'
+import { indexBacklinks, mainSheetId, type BacklinkIndex } from './mapTopicLinks'
 import type { DocumentFile } from '../../shared/contracts'
 
 type MapDocument = Pick<DocumentFile, 'path' | 'name' | 'text'>
@@ -102,12 +102,13 @@ export function registerMapTarget(file: MapDocument) {
   return registerMapDocument(file.path)
 }
 
-export function documentBacklinks(path: string, target: TopicLink) {
+export function documentBacklinks(path: string, sheet: string) {
+  const links: BacklinkIndex = new Map()
   const entries = registeredDocuments()
   const document = entries.find(entry => entry[1] === path)?.[0]
-  if (!document) return []
-  return entries.flatMap(([id, source]) => {
-    if (source === path) return []
+  if (!document) return links
+  for (const [id, source] of entries) {
+    if (source === path) continue
     const appearance = loadMapAppearance(source)
     // The primary canvas stores Markdown-backed topics as appearance records.
     const main: MapData = { data: {}, children: [
@@ -117,8 +118,11 @@ export function documentBacklinks(path: string, target: TopicLink) {
     ] }
     const sheets = [{ id: mainSheetId, title: appearance.imported?.title ?? '主画布', tree: main }, ...(appearance.sheets ?? [])]
     const title = mapTitle(source.split(/[\\/]/).at(-1) ?? source)
-    return listBacklinks(sheets, { ...target, document }).map(link => ({
-      label: title + ' · ' + link.label, target: { ...link.target, document: id },
-    }))
-  })
+    for (const [topic, sources] of indexBacklinks(sheets, { sheet, document })) {
+      const group = links.get(topic) ?? []
+      for (const link of sources) group.push({ label: title + ' · ' + link.label, target: { ...link.target, document: id } })
+      links.set(topic, group)
+    }
+  }
+  return links
 }

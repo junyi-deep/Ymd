@@ -92,7 +92,7 @@ export function GitVersionPicker({ side, value, commits, head, select, version }
           setActive(-1)
           if (list.current) list.current.scrollTop = 0
         }} onKeyDown={event => {
-          if (event.nativeEvent.isComposing) { event.stopPropagation(); return }
+          if (event.nativeEvent.isComposing || event.keyCode === 229) { event.stopPropagation(); return }
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
           if (event.key === 'Enter' && options.length) { event.preventDefault(); choose(options[Math.max(0, active)].value); return }
           if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && options.length) {

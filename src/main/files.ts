@@ -40,6 +40,8 @@ export const fileKind = (name: string): FileKind | undefined => {
 }
 
 const versionOf = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+export const compareFileNames = new Intl.Collator(undefined, { numeric: true }).compare
+export const entryMetadata = ({ path, name, kind, lastOpened }: Entry): Entry => ({ path, name, kind, lastOpened })
 const directoryEntry = (file: string): Entry => ({ path: file, name: path.basename(file) || file, kind: 'directory' })
 export const containsPath = (directory: string, file: string) => {
   const relative = path.relative(directory, file)
@@ -96,11 +98,13 @@ export class Files {
   private async resolve(file: string, directory = false) {
     if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('路径无效。')
     const canonical = await realpath(file)
-    const withinRoot = [...this.roots].some(root => {
-      const relative = path.relative(root, canonical)
-      return relative === '' || (!path.isAbsolute(relative) && relative.split(path.sep).every(part => !part.startsWith('.')))
-    })
-    if (!withinRoot && (directory || !this.singles.has(canonical))) throw new Error('请先打开此文件或目录。')
+    if ((directory || !this.singles.has(canonical)) && !this.roots.has(canonical)) {
+      const withinRoot = [...this.roots].some(root => {
+        const relative = path.relative(root, canonical)
+        return !path.isAbsolute(relative) && relative.split(path.sep).every(part => !part.startsWith('.'))
+      })
+      if (!withinRoot) throw new Error('请先打开此文件或目录。')
+    }
     const info = await lstat(file)
     if (info.isSymbolicLink() || (directory ? !info.isDirectory() : !info.isFile())) throw new Error('文件已移动或类型已变化。')
     if (canonical !== file && await realpath(path.dirname(file)) !== path.dirname(file)) throw new Error('目录路径已变化，请重新打开。')
@@ -116,7 +120,7 @@ export class Files {
       if (entry.isDirectory() && (this.hiddenStorageDirectories.has(location) ||
         !this.showAttachmentDirectories && this.isAttachmentDirectory(location, entry.name))) continue
       const kind = entry.isDirectory() ? 'directory' : entry.isFile() ? fileKind(entry.name) : undefined
-      if (kind) entries.push({ kind, path: path.join(root, entry.name), name: entry.name })
+      if (kind) entries.push({ kind, path: location, name: entry.name })
     }
     const aliases = this.renameSortNames.get(root)
     if (aliases) {
@@ -125,7 +129,7 @@ export class Files {
       if (!aliases.size) this.renameSortNames.delete(root)
     }
     return entries.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') ||
-      (aliases?.get(a.path) ?? a.name).localeCompare(aliases?.get(b.path) ?? b.name, undefined, { numeric: true }))
+      compareFileNames(aliases?.get(a.path) ?? a.name, aliases?.get(b.path) ?? b.name))
   }
 
   isAttachmentDirectory(directory: string, name = path.basename(directory)) {
@@ -133,11 +137,20 @@ export class Files {
       this.attachmentDirectories.some(registered => path.relative(registered, directory) === '')
   }
 
-  async read(file: string, keepAccess = false): Promise<DocumentFile> {
+  read(file: string, keepAccess?: boolean): Promise<DocumentFile>
+  read(file: string, keepAccess: boolean, knownVersion: string | undefined): Promise<DocumentFile | 'unchanged'>
+  async read(file: string, keepAccess = false, knownVersion?: string): Promise<DocumentFile | 'unchanged'> {
     const canonical = await this.resolve(file)
     const kind = fileKind(canonical)
     if (!kind) throw new Error('文件类型不受支持。')
     const data = await readFile(canonical)
+    // Compare actual bytes even if another editor preserved the size and mtime.
+    // Unchanged files do not need UTF-8 decoding or a full IPC transfer.
+    const version = versionOf(data)
+    if (version === knownVersion) {
+      if (keepAccess) this.singles.add(canonical)
+      return 'unchanged'
+    }
     let text: string
     try {
       text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)
@@ -146,7 +159,7 @@ export class Files {
     }
     if (keepAccess) this.singles.add(canonical)
     const info = await stat(canonical)
-    return { path: canonical, name: path.basename(canonical), kind, text, version: versionOf(data),
+    return { path: canonical, name: path.basename(canonical), kind, text, version,
       created: info.birthtimeMs > 0 ? info.birthtimeMs : undefined, modified: info.mtimeMs }
   }
 
@@ -187,6 +200,9 @@ export class Files {
       const file = path.join(directory, label + (count === 1 ? '' : ` ${count}`) + extension)
       try {
         await writeFile(file, text, { flag: 'wx', flush: true })
+        // Grant access only to the newly created file, including a sibling
+        // duplicate of a standalone file outside any open folder.
+        this.singles.add(file)
         return this.read(file, true)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -322,39 +338,54 @@ export class Files {
     }
   }
 
-  async duplicate(file: string, directory: string, text: string, keepName = false) {
-    const original = await this.resolve(file)
-    const target = await this.resolve(directory, true)
+  async duplicate(file: string, directory: string | undefined, text: string, keepName = false) {
+    const original = await this.authorizedFile(file)
+    const target = directory === undefined ? path.dirname(original) : await this.resolve(directory, true)
     const extension = path.extname(original)
     return this.writeNew(target, path.basename(original, extension) + (keepName ? '' : ' 副本'), extension, text)
   }
 
-  async move(file: string, directory: string, version: string) {
-    const original = await this.resolve(file)
-    const target = await this.resolve(directory, true)
-    return this.relocate(original, path.join(target, path.basename(original)), version)
+  move(file: string, directory: string, version: string) {
+    return this.modify(file, async () => {
+      const original = await this.authorizedFile(file)
+      const target = await this.resolve(directory, true)
+      return this.relocate(original, path.join(target, path.basename(original)), version)
+    })
   }
 
-  async renameDocument(file: string, name: string, version: string) {
-    const original = await this.authorizedFile(file)
-    const title = validName(name)
-    const extension = path.extname(original)
-    const target = title.toLowerCase().endsWith(extension.toLowerCase()) ? title : title + extension
-    const directory = path.dirname(original)
-    const renamed = await this.relocate(original, path.join(directory, target), version)
-    if (renamed.path !== original) {
-      const aliases = this.renameSortNames.get(directory) ?? new Map<string, string>()
-      const sortName = aliases.get(original) ?? path.basename(original)
-      aliases.delete(original)
-      aliases.set(renamed.path, sortName)
-      this.renameSortNames.set(directory, aliases)
-    }
-    return renamed
+  renameDocument(file: string, name: string, version: string) {
+    return this.modify(file, async () => {
+      const original = await this.authorizedFile(file)
+      const title = validName(name)
+      const extension = path.extname(original)
+      const target = title.toLowerCase().endsWith(extension.toLowerCase()) ? title : title + extension
+      const directory = path.dirname(original)
+      const renamed = await this.relocate(original, path.join(directory, target), version)
+      if (renamed.path !== original) {
+        const aliases = this.renameSortNames.get(directory) ?? new Map<string, string>()
+        const sortName = aliases.get(original) ?? path.basename(original)
+        aliases.delete(original)
+        aliases.set(renamed.path, sortName)
+        this.renameSortNames.set(directory, aliases)
+      }
+      return renamed
+    })
+  }
+
+  trashDocument(file: string, version: string | undefined, trash: (canonical: string) => Promise<void>) {
+    return this.modify(file, async () => {
+      const canonical = await this.authorizedFile(file)
+      if (version !== undefined && versionOf(await readFile(canonical)) !== version) {
+        throw new Error('磁盘上的文件已变化，请重新载入后删除。')
+      }
+      await trash(canonical)
+      return canonical
+    })
   }
 
   async copyDirectory(directory: string, into?: string) {
     const source = await this.authorizedDirectory(directory)
-    const parent = await this.authorizedDirectory(into ?? path.dirname(source))
+    const parent = into === undefined ? path.dirname(source) : await this.authorizedDirectory(into)
     if (containsPath(source, parent)) throw new Error('不能把文件夹复制到其自身或子文件夹。')
     const staging = path.join(parent, '.ymd-copy-' + randomUUID())
     try {
@@ -407,7 +438,10 @@ export class Files {
         throw error
       }
     }
+    // A standalone file grants access to this file only, not its parent.
+    // Carry the grant across the successful move before reading the new path.
     this.singles.delete(original)
+    this.singles.add(destination)
     return this.read(destination, true)
   }
 
@@ -429,10 +463,19 @@ export class Files {
     return { path: file, name: path.basename(file), kind, text: '', version: '', modified: 0 }
   }
 
-  save(file: string, text: string, version: string | null) {
+  // Serialize version checks and mutations on each document across windows.
+  // An autosave may otherwise recreate a path between a move and its cleanup.
+  private modify<T>(file: string, operation: () => Promise<T>) {
     const key = process.platform === 'win32' ? file.toLowerCase() : file
-    const queue = this.writes.get(key)
-    const write = async () => {
+    const pending = (this.writes.get(key) ?? Promise.resolve()).then(operation, operation)
+    this.writes.set(key, pending)
+    return pending.finally(() => {
+      if (this.writes.get(key) === pending) this.writes.delete(key)
+    })
+  }
+
+  save(file: string, text: string, version: string | null) {
+    return this.modify(file, async () => {
       if (!fileKind(file)) throw new Error('文件类型不受支持。')
       let canonical: string
       try {
@@ -475,11 +518,6 @@ export class Files {
       } finally {
         await rm(temp, { force: true })
       }
-    }
-    const pending = (queue ?? Promise.resolve()).catch(() => {}).then(write)
-    this.writes.set(key, pending)
-    return pending.finally(() => {
-      if (this.writes.get(key) === pending) this.writes.delete(key)
     })
   }
 }

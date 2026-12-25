@@ -36,7 +36,7 @@ import { audioButton, audioTitle, createAudioPlayer, forgetAudio, loadAudio, rea
 import { MarkdownMenu, type MenuItem } from './MarkdownMenu'
 import { branchStructure, defaultMapSettings, encodeImportedTopic, loadMapAppearance, mapTheme, palettes, rememberImportedSheet, saveMapAppearance, saveMapSheets, type MapData, type MapSettings, type MapSheet } from './mapAppearance'
 import { installBranchLayouts } from './mixedMapLayout'
-import { findTopic, linkLabels, linkTypes, listBacklinks, listMapTopics, mainSheetId, mapLinkType, readTopicLink, remapCopiedLinks,
+import { findTopic, indexBacklinks, linkLabels, linkTypes, listMapTopics, mainSheetId, mapLinkType, readTopicLink, remapCopiedLinks,
   type LinkType, type TopicLink } from './mapTopicLinks'
 import { documentBacklinks, documentTopics, mainMap, mapDocumentPath, mapTitle, primaryMapSheet } from './mapDocumentLinks'
 import { installCallouts } from './calloutLayer'
@@ -232,10 +232,11 @@ export default function MindMapEditor(props: MapEditorProps) {
     return primaryMapSheet(props)
   }
 
-  function linkWorkbook(tree: MapData) {
-    const main = sheet ? primarySheet() : { id: mainSheetId, title: mainTitle, tree }
-    return [...(main ? [main] : []), ...sheetsRef.current.map(item => item.id === sheet?.id ? { ...item, tree } : item)]
-  }
+  const linkWorkbook = useCallback((tree: MapData) => {
+    const main = sheet ? primaryMapSheet({ path, name: props.name, text: props.text })
+      : { id: mainSheetId, title: mainTitle, tree }
+    return [...(main ? [main] : []), ...sheets.map(item => item.id === sheet?.id ? { ...item, tree } : item)]
+  }, [sheet, sheets, mainTitle, path, props.name, props.text])
 
   function followTopicLink(target: TopicLink) {
     if (target.document && mapDocumentPath(target.document) !== path) return props.followMapDocument(target)
@@ -527,13 +528,27 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
 
   const backlinkTopic = selectedCallout ? calloutTopicId(selectedCallout.owner, selectedCallout.id)
     : selected.length === 1 ? selected[0].uid : undefined
-  const externalBacklinks = useMemo(() => backlinkTopic ? documentBacklinks(path, { sheet: sheetId, topic: backlinkTopic }) : [],
-    [path, sheetId, backlinkTopic])
-  const backlinks = useMemo(() => {
+  const showBacklinks = !!backlinkTopic
+  const [linkRevision, setLinkRevision] = useState(0)
+  useEffect(() => {
+    if (!showBacklinks) return
+    const invalidate = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'ymd.map-documents' || event.key.startsWith('ymd.map:')) {
+        setLinkRevision(value => value + 1)
+      }
+    }
+    window.addEventListener('storage', invalidate)
+    return () => window.removeEventListener('storage', invalidate)
+  }, [showBacklinks])
+  // Reuse only link labels and destinations as the selection moves. Never
+  // clone the live tree or retain another document's images in the index.
+  const externalBacklinks = useMemo(() => showBacklinks ? documentBacklinks(path, sheetId) : undefined,
+    [path, sheetId, showBacklinks, linkRevision])
+  const localBacklinks = useMemo(() => {
     const map = engine.current
-    if (!map || !backlinkTopic) return []
-    return [...listBacklinks(linkWorkbook(map.getData()), { sheet: sheetId, topic: backlinkTopic }), ...externalBacklinks]
-  }, [backlinkTopic, externalBacklinks, linkWorkbook, sheetId, version])
+    if (map && showBacklinks) return indexBacklinks(linkWorkbook(map.renderer.renderTree), { sheet: sheetId })
+  }, [showBacklinks, linkWorkbook, sheetId, version])
+  const backlinks = backlinkTopic ? [...(localBacklinks?.get(backlinkTopic) ?? []), ...(externalBacklinks?.get(backlinkTopic) ?? [])] : []
 
   function readCallout(target: CalloutTarget) {
     const owner = engine.current?.renderer.findNodeByUid(target.owner)
@@ -681,8 +696,14 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
     calloutLayer.current = callouts
     const removeBranchLayouts = installBranchLayouts(map, () => !!focusBranch.uid)
     const removeImageGestures = installTopicImageGestures(map, host.current, setEquationNode)
-    const onData = (node: MapData | undefined) => {
-      if (!node) return
+    // SimpleMindMap emits nested commands and an optional history snapshot
+    // for a single edit. Reuse that snapshot, or read the final tree once.
+    let queued = false
+    let snapshot: MapData | undefined
+    const sync = () => {
+      queued = false
+      const node = snapshot ?? map.getData()
+      snapshot = undefined
       const audioId = audio.activeId
       if (audioId && !hasAudio(node, audioId)) audio.stop()
       if (!initialSheet) {
@@ -695,7 +716,19 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
       } catch { setNotice('无法保存导图样式。') }
       setVersion(value => value + 1)
     }
-    const sync = () => onData(map.getData())
+    const queueSync = (data?: MapData) => {
+      snapshot = data
+      if (queued) return
+      queued = true
+      queueMicrotask(() => { if (queued && engine.current === map) sync() })
+    }
+    const onData = (data: MapData | undefined) => { if (data) queueSync(data) }
+    const afterCommand = (command: string, _node?: unknown, patch?: unknown) => {
+      // Selection has no persistent fields. Undo/redo emit data_change themselves.
+      if (command === 'SET_NODE_DATA' && patch && typeof patch === 'object' &&
+          'isActive' in patch && Object.keys(patch).length === 1) return
+      if (!['SET_NODE_ACTIVE', 'CLEAR_ACTIVE_NODE', 'BACK', 'FORWARD'].includes(command)) queueSync()
+    }
     const flush = () => { map.renderer.textEdit.hideEditTextBox(); sync() }
     const select = (_node: MapNode | null, nodes: MapNode[]) => {
       setSelected([...nodes])
@@ -721,7 +754,7 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
         else setBranch(current => current && current.uid === focusBranch.uid && current.depth !== focused.depth
           ? { ...current, depth: focused.depth } : current)
       }
-      highlightTopics(map, highlighted.current)
+      if (highlighted.current) highlightTopics(map, highlighted.current)
     }
     const download = (node: MapNode) => downloadAttachment(node.getData('attachmentUrl'), node.getData('attachmentName'))
     const textEditor = map.renderer.textEdit
@@ -732,7 +765,7 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
     })
     map.on('before_show_text_edit', fitTopicEditor)
     map.on('data_change', onData)
-    map.on('afterExecCommand', sync)
+    map.on('afterExecCommand', afterCommand)
     map.on('node_active', select)
     map.on('node_contextmenu', context)
     map.on('node_click', clearCalloutSelection)
@@ -767,7 +800,7 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
       focusBranch.dispose()
       branchView.current = undefined
       registerFlush()
-      map.off('afterExecCommand', sync)
+      map.off('afterExecCommand', afterCommand)
       map.off('before_show_text_edit', fitTopicEditor)
       map.off('data_change', onData)
       map.off('node_active', select)
@@ -1075,7 +1108,7 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
   function availableLinkSheets(): LinkSheet[] {
     const map = engine.current
     if (!map) return []
-    return linkWorkbook(map.getData()).map(item => ({ id: item.id, title: item.title, topics: listMapTopics(item.tree) }))
+    return linkWorkbook(map.renderer.renderTree).map(item => ({ id: item.id, title: item.title, topics: listMapTopics(item.tree) }))
   }
 
   function setNodeLink(source: MapNode, value: string) {

@@ -18,20 +18,18 @@ import { completeCodeFence, outlineCode, pairOutlineFence } from './outlineCode'
 import { OutlineMarkdown, outlineReferences } from './OutlineMarkdown'
 import { diagramBodyLines, locateBlock, newBlock, orderedListMarker, orderedMarkers, projectionRemainder, writeList, type Block, type Projection } from './listProjection'
 import { OutlineFindSource, useOutlineFind } from './outlineFind'
-import { blockPath, editBlockText, flattenBlocks, moveBranches, openOutline, readBranches, removeBranches, selectedBranches, selectedTextBranches, writeBranches,
+import { blockPath, editBlockText, flattenBlocks, moveBranches, openOutline, outlineLayout, readBranches, removeBranches, selectedBranches, selectedTextBranches, writeBranches,
   type OutlineCaret, type OutlineDrop, type OutlineFrame, type OutlineSession } from './outlineEditing'
 
 const historyLimit = 100
 const typingTypes = new Set(['insertText', 'deleteContentBackward', 'deleteContentForward'])
-const blockTitle = (node: Block) => node.text.split('\n')[0].trim() || '空块'
+const blockTitle = (node: Block) => node.text.split('\n', 1)[0].trim() || '空块'
 const cursor = (id: string, start: number, end = start): OutlineCaret => ({ id, start, end })
 const withoutTrailingBreak = (text: string) => text.replace(/\r?\n$/, '')
 const plainBranches = (nodes: Block[], indent = ''): string[] => nodes.flatMap(node => [
   ...withoutTrailingBreak(markdownPlainText(node.text)).split('\n').map(line => indent + line),
   ...plainBranches(node.children, indent + '\t'),
 ])
-const treeDepth = (nodes: Block[], hidden?: Set<string>): number => nodes.reduce((depth, node) =>
-  Math.max(depth, 1 + (hidden?.has(node.id) ? 0 : treeDepth(node.children, hidden))), 0)
 
 export function OutlineEditor({ text, name, path, platform, remoteImages, sessions, width, setWidth, remainderVisible, setRemainderVisible, followLink, onChange, position, filenameTitle, find, findHost, codeOptions, editRemainderLine, embedded = false }: {
   position: DocumentViewPosition
@@ -122,10 +120,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
   const breadcrumb = useMemo(() => scope ? blockPath(blocks, scope) : [], [blocks, scope])
   const focused = breadcrumb.at(-1)
   const branchBlocks = useMemo(() => focused ? [focused] : blocks, [focused, blocks])
-  const visible = useMemo(() => flattenBlocks(branchBlocks, collapsed), [branchBlocks, collapsed])
-  const maxDepth = useMemo(() => treeDepth(branchBlocks), [branchBlocks])
-  const visibleDepth = useMemo(() => treeDepth(branchBlocks, collapsed), [branchBlocks, collapsed])
-  const branchCount = useMemo(() => flattenBlocks(branchBlocks).length, [branchBlocks])
+  const { visible, maxDepth, visibleDepth, allExpanded } = useMemo(() => outlineLayout(branchBlocks, collapsed), [branchBlocks, collapsed])
   const selectedSet = new Set(selected)
   const fileSearch = useOutlineFind({
     find, host: findHost, root, platform, blocks, projection: session.projection,
@@ -856,7 +851,7 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
                 : <button className="tool-button" onClick={() => setBranch(node.id)}>{blockTitle(node)}</button>}</span>)}
           </>}
         </nav>
-        <OutlineDepthControl max={maxDepth} visible={visibleDepth} allExpanded={visible.length === branchCount} setDepth={setDepth} />
+        <OutlineDepthControl max={maxDepth} visible={visibleDepth} allExpanded={allExpanded} setDepth={setDepth} />
         {!embedded && <div className="menu-anchor">
           <button type="button" className="icon-button" title="页宽设置" aria-label="页宽设置" aria-haspopup="menu" aria-expanded={widthMenu}
             onClick={() => setWidthMenu(!widthMenu)}><BetweenHorizontalStart size={16} /></button>

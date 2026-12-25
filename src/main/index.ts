@@ -10,13 +10,14 @@ import { Journals, journalDate } from './journals'
 import { initializeStorage, migrateStickers } from './storage'
 import { installMacShadow } from './macShadow'
 import { installWindowFrame } from './windowCorners'
-import { Files, containsPath, fileKind } from './files'
+import { Files, compareFileNames, containsPath, entryMetadata, fileKind } from './files'
 import { readGitBranch, readGitHistory, readGitVersion } from './gitDocuments'
 import { LocalMapLocations } from './localMapLocations'
 import { searchRoots } from './search'
 import { printView } from './printing'
 import { registerPitchWindow } from './pitchWindow'
 import { DocumentWatcher } from './documentWatcher'
+import { DocumentChecks } from './documentChecks'
 import { Recovery } from './recovery'
 import { Releases } from './releases'
 import { appShortcuts, inputChord, isShortcutAccelerator, readShortcutOverrides, shortcutAccelerator, shortcutMenuLabel, ShortcutSequence, shortcutsFor, shortcutValue,
@@ -24,6 +25,7 @@ import { appShortcuts, inputChord, isShortcutAccelerator, readShortcutOverrides,
 
 const storage = initializeStorage()
 const files = new Files()
+const documentChecks = new DocumentChecks(files)
 const dev = !app.isPackaged && process.argv.includes('--dev')
 const rendererRoot = path.join(__dirname, '../renderer')
 const rendererUrl = dev ? 'http://127.0.0.1:5173/' : 'ymd://app/'
@@ -317,6 +319,7 @@ function createWindow(initialFile?: Promise<DocumentFile | undefined>) {
   window.on('closed', () => {
     editor.search?.abort()
     documentsWatcher.remove(id)
+    documentChecks.remove(id)
     editors.delete(id)
     if (lastEditor === editor) lastEditor = [...editors.values()].at(-1)
     editor.resolveClose?.(true)
@@ -431,10 +434,14 @@ if (primary) void app.whenReady().then(async () => {
   const temporaryRoots = new Set<Entry>()
   const roots = () => [library, journalRoot, ...recent.filter(entry => entry.kind === 'directory' && entry.path !== library.path && entry.path !== journalRoot.path), ...temporaryRoots]
   let workspaceReady: Promise<void> = Promise.resolve()
-  async function saveRecent(next: Entry[], publish = true) {
+  async function persistRecent(next: Entry[]) {
     await writeFile(recentFile + '.tmp', JSON.stringify(next), { flush: true })
     await rename(recentFile + '.tmp', recentFile)
-    recent = next
+  }
+  async function saveRecent(next: Entry[], publish = true) {
+    const entries = next.map(entryMetadata)
+    await persistRecent(entries)
+    recent = entries
     if (publish) {
       files.retainRoots(roots())
       broadcast('ymd:workspaceChanged', { library, recent })
@@ -478,6 +485,11 @@ if (primary) void app.whenReady().then(async () => {
       let parsed: unknown
       try { parsed = JSON.parse(storedRecent) } catch {}
       if (Array.isArray(parsed)) {
+        // Older copies and moves sometimes stored the entire document. Clean
+        // only metadata here, preserving the order and any offline paths.
+        if (parsed.some(item => typeof item?.text === 'string') && parsed.every(item => typeof item?.path === 'string')) {
+          await persistRecent(parsed.map(entryMetadata)).catch(error => console.warn('无法清理旧版最近文件记录。', error))
+        }
         const savedEntries = parsed.slice(0, recentFilesLimit)
         const seen = new Set<string>()
         // Bound simultaneous lookups so many local or network paths do not starve other work.
@@ -632,9 +644,7 @@ if (primary) void app.whenReady().then(async () => {
     if ([...editors.values()].some(other => other !== editor && other.documents.has(file))) {
       throw new Error('此小记正在另一个窗口打开。')
     }
-    const current = await files.read(file)
-    if (version !== undefined && current.version !== version) throw new Error('小记已在磁盘上发生变化，请重新载入。')
-    await shell.trashItem(file)
+    await files.trashDocument(file, version, path => shell.trashItem(path))
     await updateDocumentHistory(entries => entries.filter(entry => entry.path !== file)).catch(error => { console.warn(error) })
     await writeRecent(items => items.some(entry => entry.path === file) ? items.filter(entry => entry.path !== file) : items)
       .catch(error => { console.warn(error) })
@@ -698,9 +708,12 @@ if (primary) void app.whenReady().then(async () => {
     editor.documents = new Set(filesToWatch.filter(file => file !== undefined))
     documentsWatcher.set(editor.window.id, editor.documents)
   })
-  handle('readDocumentState', async (file: string) => {
-    try { return await files.read(file, true) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+  handleEditor('readDocumentState', async (editor, file: string, knownVersion?: string) => {
+    try {
+      return typeof knownVersion === 'string'
+        ? await documentChecks.check(editor.window.id, file, knownVersion)
+        : await files.read(file, true)
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
   })
   handleEditor('recordDraft', async (editor, file: string, draft: Parameters<Desktop['recordDraft']>[1]) => {
     if (typeof file !== 'string' || !fileKind(file) || draft !== null &&
@@ -779,7 +792,7 @@ if (primary) void app.whenReady().then(async () => {
     const directory = await checkedStorageDirectory('stickers')
     return (await readdir(directory, { withFileTypes: true }))
       .filter(entry => entry.isFile() && !entry.name.startsWith('.') && markdownImageExtension(entry.name))
-      .map(entry => entry.name).sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
+      .map(entry => entry.name).sort(compareFileNames)
   }
   handleEditor('changeStorageDirectory', async ({ window }, kind: StorageDirectory, reset?: boolean) => {
     const currentDirectory = resourceDirectory(kind)
@@ -820,11 +833,17 @@ if (primary) void app.whenReady().then(async () => {
     const result = await dialog.showOpenDialog(window!, { properties: ['openDirectory'] })
     if (result.canceled) return null
     const entry = await files.authorizeDirectory(result.filePaths[0])
-    if (preferences.hiddenLocalEntries.some(file => containsPath(entry.path, file))) {
-      await storePreferences(current => ({ ...current, hiddenLocalEntries: current.hiddenLocalEntries.filter(file => !containsPath(entry.path, file)) }))
-      broadcast('ymd:preferences', preferences)
-    }
-    return remember(entry)
+    const isLibrary = entry.path === library.path
+    await storePreferences(current => ({
+      ...current,
+      ...(isLibrary ? { libraryCollapsed: false } : {
+        localCollapsed: false,
+        expandedFolders: [...current.expandedFolders.filter(folder => folder !== entry.path), entry.path].slice(-3000),
+      }),
+      hiddenLocalEntries: current.hiddenLocalEntries.filter(file => !containsPath(entry.path, file)),
+    }))
+    broadcast('ymd:preferences', preferences)
+    return writeRecent(items => [{ ...entry, lastOpened: Date.now() }, ...items.filter(item => item.path !== entry.path)])
   })
   handle('listRecent', () => recent)
   handle('touchRecent', (file: string) => writeRecent(items => {
@@ -897,12 +916,17 @@ if (primary) void app.whenReady().then(async () => {
     try {
       const locations = [library, ...recent.filter(entry => entry.path !== library.path &&
         (entry.kind === 'directory' || !containsPath(library.path, entry.path))).slice(0, preferences.recentLimit)]
-      const authorized = await Promise.all(locations.map(async entry => {
-        const file = await (entry.kind === 'directory' ? files.authorizedDirectory(entry.path) : files.authorizedFile(entry.path)).catch(() => '')
-        return file === entry.path ? entry : undefined
-      }))
+      const authorized: Entry[] = []
+      for (let index = 0; index < locations.length; index += 32) {
+        if (controller.signal.aborted) return []
+        const batch = await Promise.all(locations.slice(index, index + 32).map(async entry => {
+          const file = await (entry.kind === 'directory' ? files.authorizedDirectory(entry.path) : files.authorizedFile(entry.path)).catch(() => '')
+          return file === entry.path ? entry : undefined
+        }))
+        for (const entry of batch) if (entry) authorized.push(entry)
+      }
       const opened = new Map(recent.map(entry => [entry.path, entry.lastOpened]))
-      const hits = await searchRoots(binary, authorized.filter(entry => entry !== undefined), query, controller.signal)
+      const hits = await searchRoots(binary, authorized, query, controller.signal)
       return hits.map(hit => ({ ...hit, opened: opened.get(hit.path) }))
     } finally {
       if (editor.search === controller) editor.search = undefined
@@ -1013,7 +1037,6 @@ if (primary) void app.whenReady().then(async () => {
       temporaryRoots.add(destination)
     }
     const changes: TreeChange[] = []
-    const copyParents = new Set<Entry>()
     try {
       for (const source of entries) {
         try {
@@ -1021,30 +1044,27 @@ if (primary) void app.whenReady().then(async () => {
           const canonical = await (folder ? files.authorizedDirectory(source.path) : files.authorizedFile(source.path))
           if (canonical === library.path || folder && containsPath(canonical, library.path)) throw new Error('请先在设置中更改文档库位置。')
           let target: Entry | undefined
-          if (operation === 'copy') {
-            const parent = await files.authorizeDirectory(path.dirname(canonical))
-            copyParents.add(parent)
-            temporaryRoots.add(parent)
-          }
           if (folder) {
             if (copying) target = await files.copyDirectory(canonical, operation === 'import' ? library.path : undefined)
             else if (operation === 'trash') await shell.trashItem(canonical)
             else target = await files.moveDirectory(canonical, destination?.path ?? '', operation === 'rename' ? mutation.name : undefined)
+          } else if (copying) {
+            const parent = operation === 'import' ? library.path : undefined
+            const text = typeof source.text === 'string' ? source.text : (await files.read(canonical)).text
+            target = await files.duplicate(canonical, parent, text, operation === 'import')
+          } else if (operation === 'trash') {
+            await files.trashDocument(canonical, source.version, file => shell.trashItem(file))
           } else {
-            const document = await files.read(canonical)
-            const version = source.version ?? document.version
-            if (copying) {
-              const parent = operation === 'import' ? library.path : await files.authorizedDirectory(path.dirname(canonical)).catch(() => library.path)
-              target = await files.duplicate(canonical, parent, typeof source.text === 'string' ? source.text : document.text, operation === 'import')
-            } else if (operation === 'trash') {
-              if (document.version !== version) throw new Error('磁盘上的文件已变化，请重新载入后删除。')
-              await shell.trashItem(canonical)
-            } else if (operation === 'rename') target = await files.renameDocument(canonical, mutation.name!, version)
-            else target = await files.move(canonical, destination!.path, version)
+            const version = source.version ?? (await files.read(canonical)).version
+            target = operation === 'rename' ? await files.renameDocument(canonical, mutation.name!, version)
+              : await files.move(canonical, destination!.path, version)
           }
-          changes.push({ source: { path: canonical, name: path.basename(canonical), kind: source.kind }, target })
+          // A document operation may return a complete DocumentFile. Expose only
+          // entry metadata to the tree, recent.json and the other windows.
+          changes.push({ source: { path: canonical, name: path.basename(canonical), kind: source.kind },
+            target: target && entryMetadata(target) })
         } catch (error) {
-          changes.push({ source, error: error instanceof Error ? error.message : String(error) })
+          changes.push({ source: entryMetadata(source), error: error instanceof Error ? error.message : String(error) })
         }
       }
       if (operation === 'copy') {
@@ -1083,7 +1103,6 @@ if (primary) void app.whenReady().then(async () => {
       return changes
     } finally {
       if (destination) temporaryRoots.delete(destination)
-      for (const parent of copyParents) temporaryRoots.delete(parent)
       files.retainRoots(roots())
     }
   }
@@ -1096,7 +1115,7 @@ if (primary) void app.whenReady().then(async () => {
     return files.save(file, text, version).then(result => { if (!('conflict' in result)) documentsWatcher.changed(file); return result })
   })
   handle('duplicate', async (file: string, directory: string, text: string) => {
-    if (typeof text !== 'string') throw new Error('文件内容无效。')
+    if (typeof directory !== 'string' || typeof text !== 'string') throw new Error('文件内容无效。')
     return files.duplicate(file, directory, text)
   })
   const moveRecent = async (oldPath: string, document: DocumentFile) => {
@@ -1126,10 +1145,8 @@ if (primary) void app.whenReady().then(async () => {
     }
   })
   handle('trash', async (file: string, version: string) => {
-    const canonical = await files.authorizedFile(file)
-    const current = await files.read(canonical)
-    if (current.version !== version) throw new Error('磁盘上的文件已变化，请重新载入后删除。')
-    await shell.trashItem(canonical)
+    if (typeof version !== 'string') throw new Error('文件版本无效。')
+    const canonical = await files.trashDocument(file, version, target => shell.trashItem(target))
     if (recent.some(entry => entry.path === canonical)) await writeRecent(items => items.filter(entry => entry.path !== canonical))
       .catch(error => { console.warn('无法保存最近打开记录。', error) })
     await updateDocumentHistory(entries => entries.filter(entry => entry.path !== canonical))

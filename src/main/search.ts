@@ -1,42 +1,57 @@
 import { spawn } from 'node:child_process'
-import { stat } from 'node:fs/promises'
+import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { createInterface } from 'node:readline'
 import { fileKind } from './files'
 import type { Entry, SearchHit } from '../shared/contracts'
 
-type MatchEvent = {
-  type: string
-  data: {
-    path?: { text?: string }
-    lines?: { text?: string }
-    line_number?: number
-    submatches?: { start: number }[]
-  }
-}
 const limit = 100
-const rgArgs = ['--no-config', '--no-ignore', '--glob-case-insensitive', '-g', '*.md', '-g', '*.excalidraw', '-g', '!node_modules/**', '-g', '!**/node_modules/**']
+const fileSizeLimit = 8 * 1024 * 1024
+const rgArgs = ['--no-config', '--no-ignore', '--null', '--threads=2', '--glob-case-insensitive',
+  '-g', '*.md', '-g', '*.excalidraw', '-g', '!node_modules/**', '-g', '!**/node_modules/**']
 const fold = (text: string) => text.toLowerCase()
+const pathKey = process.platform === 'win32' ? fold : (text: string) => text
 
-function runRipgrep(binary: string, cwd: string, args: string[], signal: AbortSignal, onLine: (line: string) => void) {
+// --files emits path\0. Content search emits path\0lineNumber:line\n.
+// Keep filenames with newlines intact. JSON mode can expand a single line into
+// millions of submatches even with --max-count=1, blocking the main process.
+function runRipgrep(binary: string, cwd: string, signal: AbortSignal, args: string[],
+  accept: (file: string, line?: Buffer) => void) {
+  if (signal.aborted) return Promise.resolve()
+  const content = args[0] !== '--files'
   return new Promise<void>((resolve, reject) => {
     const child = spawn(binary, [...rgArgs, ...args], { cwd, signal, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
-    const output = createInterface({ input: child.stdout, crlfDelay: Infinity })
-    output.on('line', onLine)
-    child.on('error', error => {
+    let name: string | undefined
+    let partial: Buffer[] = []
+    child.stdout.on('data', (chunk: Buffer) => {
+      let start = 0
+      while (start < chunk.length && !signal.aborted) {
+        const end = chunk.indexOf(name === undefined ? 0 : 10, start)
+        if (end < 0) { partial.push(chunk.subarray(start)); return }
+        const tail = chunk.subarray(start, end)
+        const data = partial.length ? Buffer.concat([...partial, tail]) : tail
+        partial = []
+        start = end + 1
+        if (name !== undefined) { accept(name, data); name = undefined }
+        else if (content) name = data.toString()
+        else accept(data.toString())
+      }
+    })
+    child.on('error', (error: NodeJS.ErrnoException) => {
       if (signal.aborted) resolve()
-      else reject(error)
+      else if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+        // A removable workspace can disappear between authorization and spawn.
+        void stat(cwd).then(info => info.isDirectory() ? reject(error) : resolve(), () => resolve())
+      } else reject(error)
     })
     child.on('close', code => {
-      // Exit 2 also covers a directory with an unreadable descendant, even when
-      // other eligible files were successfully searched.
+      // Exit 2 also covers a directory with an unreadable descendant.
       if (signal.aborted || code === 0 || code === 1 || code === 2) resolve()
       else reject(new Error('无法完成文档搜索。'))
     })
   })
 }
 
-function withFilePath(root: Entry, name: string): { path: string; name: string; kind: SearchHit['kind']; location: string } | undefined {
+function withFilePath(root: Entry, name: string): SearchHit | undefined {
   const file = path.resolve(root.path, name)
   const relative = path.relative(root.path, file)
   const fileName = path.basename(file)
@@ -45,52 +60,110 @@ function withFilePath(root: Entry, name: string): { path: string; name: string; 
   return { path: file, name: fileName, kind, location: path.join(root.name, path.dirname(relative)) }
 }
 
-function snippet(line: string, offset: number, query: string) {
+// A recent file can also be present in one or more open folders. Keep explicit
+// roots below ignored directories, since a parent search will not visit them.
+function uniqueRoots(roots: Entry[]) {
+  const folders = new Set(roots.filter(entry => entry.kind === 'directory').map(entry => pathKey(entry.path)))
+  return roots.filter(entry => {
+    let current = entry.path
+    while (true) {
+      const parent = path.dirname(current)
+      const name = path.basename(current)
+      if (current === parent || name.startsWith('.') || fold(name) === 'node_modules') return true
+      if (folders.has(pathKey(parent))) return false
+      current = parent
+    }
+  })
+}
+
+function snippet(line: string, query: string) {
+  const offset = Math.max(0, fold(line).indexOf(query))
   const from = Math.max(0, offset - 24)
   const to = Math.min(line.length, Math.max(offset + query.length + 75, from + 135))
-  return (from ? '…' : '') + line.slice(from, to).trim() + (to < line.length ? '…' : '')
+  // Copy the excerpt so a small result cannot retain an entire multi-MB line.
+  const text = Buffer.from(line.slice(from, to).trim()).toString()
+  return (from ? '…' : '') + text + (to < line.length ? '…' : '')
 }
 
 export async function searchRoots(binary: string, roots: Entry[], query: string, signal: AbortSignal) {
   const needle = fold(query)
   const names = new Map<string, SearchHit>()
   const bodies = new Map<string, SearchHit>()
-  async function searchLocation(location: Entry) {
-    const standalone = location.kind !== 'directory'
-    const directory = path.dirname(location.path)
-    const root = standalone ? { path: directory, name: path.basename(directory), kind: 'directory' as const } : location
-    if (!(await stat(root.path).catch(() => null))?.isDirectory()) return
-    const target = standalone ? './' + path.basename(location.path) : '.'
-    if (standalone && names.size < limit && fold(location.name).includes(needle)) {
-      names.set(location.path, { ...location, kind: location.kind as SearchHit['kind'], location: root.name })
-    }
-    const filenameSearch = !standalone && runRipgrep(binary, root.path, ['--files', '.'], signal, name => {
-      if (names.size >= limit) return
-      const entry = withFilePath(root, name)
-      if (entry && fold(entry.name).includes(needle)) names.set(entry.path, entry)
-    })
-    const contentSearch = location.kind !== 'drawing' && runRipgrep(binary, root.path, [
-      '-g', '!*.excalidraw', '--json', '--fixed-strings', '--ignore-case', '--max-count=1', '--max-filesize=8M', '--', query, target,
-    ], signal, line => {
-      if (bodies.size >= limit || !line.includes('"type":"match"')) return
-      let match: MatchEvent
-      try { match = JSON.parse(line) } catch { return }
-      const source = match.data.lines?.text?.replace(/\r?\n$/, '')
-      const relative = match.data.path?.text
-      if (source === undefined || relative === undefined) return
-      const entry = withFilePath(root, relative)
-      if (!entry || entry.kind !== 'markdown') return
-      const byteOffset = match.data.submatches?.[0]?.start ?? 0
-      // ripgrep reports UTF-8 byte offsets, while the UI uses UTF-16 offsets.
-      const offset = Buffer.from(source).subarray(0, byteOffset).toString().length
-      bodies.set(entry.path, { ...entry, snippet: snippet(source, offset, query), line: match.data.line_number })
-    })
-    await Promise.all([filenameSearch, contentSearch])
+  const namesDone = new AbortController()
+  const bodiesDone = new AbortController()
+  const byName = AbortSignal.any([signal, namesDone.signal])
+  const byContent = AbortSignal.any([signal, bodiesDone.signal])
+  const tasks: (() => Promise<void>)[] = []
+
+  function addName(entry?: SearchHit) {
+    if (!entry || byName.aborted || !fold(entry.name).includes(needle)) return
+    names.set(entry.path, entry)
+    if (names.size === limit) namesDone.abort()
   }
+
+  function searchContent(targets: string[], lookup: (file: string) => SearchHit | undefined, cwd: string) {
+    return runRipgrep(binary, cwd, byContent, [
+      '-g', '!*.excalidraw', '--no-heading', '--color=never', '--with-filename', '--line-number',
+      '--fixed-strings', '--ignore-case', '--max-count=1', '--max-filesize=' + fileSizeLimit, '--', query, ...targets,
+    ], (name, record) => {
+      const entry = lookup(name)
+      if (!record || !entry || entry.kind !== 'markdown') return
+      const colon = record.indexOf(58)
+      if (colon < 1) return
+      const line = Number(record.toString('ascii', 0, colon))
+      if (!Number.isSafeInteger(line) || line < 1) return
+      bodies.set(entry.path, { ...entry, snippet: snippet(record.toString('utf8', colon + 1), needle), line })
+      if (bodies.size === limit) bodiesDone.abort()
+    })
+  }
+
+  // Explicit files bypass ripgrep's --max-filesize. Check them in bounded
+  // batches and pass only the authorized paths, never the whole parent folder.
+  function standaloneBatch(entries: SearchHit[]) {
+    tasks.push(async () => {
+      if (byContent.aborted) return
+      const eligible = await Promise.all(entries.map(async entry => {
+        const info = await lstat(entry.path).catch(() => null)
+        return info?.isFile() && info.size <= fileSizeLimit ? entry : undefined
+      }))
+      const files = new Map(eligible.flatMap(entry => entry ? [[entry.path, entry] as const] : []))
+      if (files.size) await searchContent([...files.keys()], file => files.get(path.normalize(file)), path.dirname(binary))
+    })
+  }
+
+  let batch: SearchHit[] = []
+  let length = 0
+  for (const entry of uniqueRoots(roots)) {
+    if (entry.kind === 'directory') {
+      tasks.push(() => runRipgrep(binary, entry.path, byName, ['--files', '.'], file => {
+        if (fold(path.basename(file)).includes(needle)) addName(withFilePath(entry, file))
+      }))
+      tasks.push(() => searchContent(['.'], file => withFilePath(entry, file), entry.path))
+    } else {
+      const hit = { ...entry, kind: entry.kind, location: path.basename(path.dirname(entry.path)) }
+      addName(hit)
+      if (entry.kind === 'drawing') continue
+      // Stay well below Windows' command-line limit, including quoting.
+      if (batch.length && (length + entry.path.length > 24000 || batch.length >= 64)) {
+        standaloneBatch(batch)
+        batch = []
+        length = 0
+      }
+      batch.push(hit)
+      length += entry.path.length + 3
+    }
+  }
+  if (batch.length) standaloneBatch(batch)
+
   let next = 0
-  await Promise.all(Array.from({ length: Math.min(4, roots.length) }, async () => {
-    while (!signal.aborted && next < roots.length && (names.size < limit || bodies.size < limit)) await searchLocation(roots[next++])
-  }))
+  try {
+    await Promise.all(Array.from({ length: Math.min(4, tasks.length) }, async () => {
+      while (next < tasks.length && (!byName.aborted || !byContent.aborted)) await tasks[next++]()
+    }))
+  } finally {
+    namesDone.abort()
+    bodiesDone.abort()
+  }
   if (signal.aborted) return []
   const hits = [...names.values()].map(hit => bodies.get(hit.path) ?? hit)
     .concat([...bodies.values()].filter(hit => !names.has(hit.path))).slice(0, limit)

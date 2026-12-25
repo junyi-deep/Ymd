@@ -10,7 +10,7 @@ export function RenameInput({ name, label, className, busy, change, save, cancel
     onChange={event => change(event.currentTarget.value)}
     onBlur={event => { if (!cancelled.current && !busy) save(event.currentTarget.value) }}
     onKeyDown={event => {
-      if (event.nativeEvent.isComposing || busy) return
+      if (event.nativeEvent.isComposing || event.keyCode === 229 || busy) return
       if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
       if (event.key === 'Escape') {
         event.stopPropagation()

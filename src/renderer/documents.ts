@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { documentMode, rememberDocumentMode } from './documentModes'
 import type { DocumentFile, EditorMode, RecoveryDraft, Scope } from '../shared/contracts'
 
@@ -18,6 +18,22 @@ export function useDocuments() {
   const latest = useRef(documents)
   const saving = useRef(new Map<string, Promise<boolean>>())
   const refreshes = useRef(new Map<string, symbol>())
+  const drafts = useRef(new Map<string, { timer: number; latest?: RecoveryDraft }>())
+
+  useEffect(() => {
+    const flush = () => {
+      for (const [path, entry] of drafts.current) {
+        window.clearTimeout(entry.timer)
+        if (entry.latest) void window.desktop.recordDraft(path, entry.latest).catch(() => {})
+      }
+      drafts.current.clear()
+    }
+    window.addEventListener('blur', flush)
+    return () => {
+      window.removeEventListener('blur', flush)
+      flush()
+    }
+  }, [])
 
   function update(transform: (sessions: Session[]) => Session[]) {
     latest.current = transform(latest.current)
@@ -25,6 +41,24 @@ export function useDocuments() {
   }
 
   function journal(file: string, draft: RecoveryDraft | null) {
+    // Large documents are expensive to clone through IPC. Send the first change
+    // immediately, then the newest one per interval. A clear always wins.
+    const pending = drafts.current.get(file)
+    if (draft && draft.text.length >= 128 * 1024) {
+      if (pending) {
+        pending.latest = draft
+        return Promise.resolve()
+      }
+      const sendLatest = () => {
+        const next = drafts.current.get(file)?.latest
+        drafts.current.delete(file)
+        if (next) void journal(file, next).catch(() => {})
+      }
+      drafts.current.set(file, { timer: window.setTimeout(sendLatest, 100) })
+    } else if (pending) {
+      window.clearTimeout(pending.timer)
+      drafts.current.delete(file)
+    }
     return window.desktop.recordDraft(file, draft)
   }
 
@@ -71,11 +105,11 @@ export function useDocuments() {
       if (pending) await pending.catch(() => {})
       const before = latest.current.find(document => document.path === path)
       if (!before || refreshes.current.get(path) !== token) return
-      const disk = await window.desktop.readDocumentState(path)
+      const disk = await window.desktop.readDocumentState(path, before.version)
       let current = latest.current.find(document => document.path === path)
       if (!current || current.version !== before.version || current.reload !== before.reload ||
           saving.current.has(path) || refreshes.current.get(path) !== token) return
-      if (disk?.version === current.version) {
+      if (disk === 'unchanged' || disk?.version === current.version) {
         if (current.conflict) patch(path, { conflict: false, disk: undefined })
         return
       }
@@ -142,8 +176,13 @@ export function useDocuments() {
   }
 
   function relocate(path: string, target: string, name: string, scope: Scope) {
+    refreshes.current.delete(path)
     void journal(path, null).catch(() => {})
     patch(path, { path: target, name, scope })
+    const current = latest.current.find(item => item.path === target)
+    if (current && current.text !== current.saved) {
+      void journal(target, { text: current.text, version: current.version }).catch(() => {})
+    }
     setActive(current => current === path ? target : current)
   }
 

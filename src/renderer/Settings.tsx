@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, HardDrive, Info, Keyboard, Palette, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { attachmentFolderName, documentFontSizes, interfaceFontSizes, journalCleanupRange, windowShadowColors, windowShadowPresets, markdownPageWidths, recentFilesLimit, searchEngines, type StorageDirectory, type Entry, type Preferences, type SearchEngine, type UpdateProxy, type UpdateProxyInput, type VersionStatus } from '../shared/contracts'
 import { UpdateProxySettings } from './UpdateProxySettings'
@@ -19,9 +19,9 @@ export type SettingsPage = (typeof pages)[number]['label']
 const SettingSearch = createContext({ query: '', page: '' })
 const matches = (query: string, text: string) => query.split(/\s+/).every(word => text.toLocaleLowerCase().includes(word))
 
-function Row({ label, detail, children }: { label: string; detail?: string; children?: ReactNode }) {
+function Row({ label, detail, keywords, children }: { label: string; detail?: string; keywords?: string; children?: ReactNode }) {
   const { query, page } = useContext(SettingSearch)
-  if (query && !matches(query, [page, label, detail].filter(Boolean).join(' '))) return null
+  if (query && !matches(query, [page, label, detail, keywords].filter(Boolean).join(' '))) return null
   return <div className="settings-row"><div><span>{label}</span>{detail && <p>{detail}</p>}</div>{children}</div>
 }
 
@@ -72,6 +72,13 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
   const [activePage, setActivePage] = useState(initialPage)
   const [search, setSearch] = useState('')
   const query = search.trim().toLocaleLowerCase()
+  const searchInput = useRef<HTMLInputElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { if (body.current) body.current.scrollTop = 0 }, [activePage, query])
+  function clearSearch() {
+    setSearch('')
+    searchInput.current?.focus()
+  }
   const setPage = (page: SettingsPage) => { setActivePage(page); setSearch('') }
   const material = (platform === 'darwin' && !macReducesTransparency) || windowsAcrylic
   const updateProgress = release?.progress
@@ -85,14 +92,21 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
   return <>
     <aside className="sidebar settings-nav"><div className="sidebar-scroll">
       <h2>设置</h2>
-      <div className="settings-search"><Search size={15} /><input type="search" aria-label="搜索设置" placeholder="搜索设置"
+      <div className="settings-search"><Search size={15} /><input type="search" aria-label="搜索设置" placeholder="搜索设置" ref={searchInput}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && search && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            event.preventDefault()
+            event.stopPropagation()
+            clearSearch()
+          }
+        }}
         value={search} onChange={event => setSearch(event.currentTarget.value)} />
-        {search && <button type="button" className="icon-button" aria-label="清空设置搜索" onClick={() => setSearch('')}><X size={14} /></button>}
+        {search && <button type="button" className="icon-button" aria-label="清空设置搜索" onClick={clearSearch}><X size={14} /></button>}
       </div>
-      {pages.map(({ label, icon: Icon }) => <button className="tree-row" key={label} data-selected={!query && activePage === label}
+      {pages.map(({ label, icon: Icon }) => <button className="tree-row" key={label} aria-current={!query && activePage === label ? 'page' : undefined} data-selected={!query && activePage === label}
         onClick={() => setPage(label)}><Icon size={18} /><span>{label}</span></button>)}
     </div><button className="tree-row sidebar-footer" onClick={onReturn}><ArrowLeft size={18} /><span>返回</span></button></aside>
-    <div className="settings-main">
+    <div className="settings-main" ref={body}>
       <div className="settings-content" data-searching={!!query}>
         {query && <h1>搜索设置</h1>}
         {(query ? pages.map(item => item.label) : [activePage]).map(page => <SettingSearch.Provider key={page} value={{ query, page }}>
@@ -105,14 +119,14 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
         {page === '外观' ? <>
           <h2 className="settings-group-title">公共</h2>
           <div className="settings-group">
-            <Row label="外观"><Choices value={preferences.theme} choices={ [['system','跟随系统'], ['light','浅色'], ['dark','深色']] }
+            <Row label="外观" keywords="主题 浅色 深色 跟随系统 亮色 暗色"><Choices value={preferences.theme} choices={ [['system','跟随系统'], ['light','浅色'], ['dark','深色']] }
               onChange={theme => onChange({ theme })} /></Row>
-            <Row label="透明窗口背景" detail={macReducesTransparency ? '系统已开启降低透明度。'
+            <Row label="透明窗口背景" keywords="透明度 背景透明度 毛玻璃" detail={macReducesTransparency ? '系统已开启降低透明度。'
               : material ? '调节侧栏与左侧标题栏的背景透明度。' : '当前系统版本使用实色背景。'}>
               <button className="switch" role="switch" aria-label="透明窗口背景" aria-checked={transparent}
                 disabled={!material} onClick={() => onChange({ windowTransparent: !preferences.windowTransparent })} />
             </Row>
-            <Row label="高斯模糊" detail="模糊侧栏后方的内容，可独立使用，也可与透明背景组合使用。">
+            <Row label="高斯模糊" keywords="毛玻璃 Acrylic Vibrancy" detail="模糊侧栏后方的内容，可独立使用，也可与透明背景组合使用。">
               <button className="switch" role="switch" aria-label="高斯模糊" aria-checked={material && preferences.windowBlur}
                 disabled={!material} onClick={() => onChange({ windowBlur: !preferences.windowBlur })} />
             </Row>
@@ -128,9 +142,9 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
               <Choices value={preferences.animations ? 'full' : 'reduced'} choices={ [['reduced','克制'], ['full','丰富']] }
                 onChange={choice => onChange({ animations: choice === 'full' })} />
             </Row>
-            <Row label="界面字号" detail="选择自定义可调整字号和界面字体。"><Choices value={preferences.size}
+            <Row label="界面字号" keywords="自定义字号与字体 系统字体 字体大小" detail="选择自定义可调整字号和界面字体。"><Choices value={preferences.size}
               choices={ [['small','小'], ['normal','标准'], ['large','大'], ['custom','自定义']] } onChange={size => onChange({ size })} /></Row>
-            {preferences.size === 'custom' && <Row label="自定义字号与字体" detail="选择系统已安装的界面字体。">
+            {preferences.size === 'custom' && <Row label="自定义字号与字体" keywords="界面字号 系统字体 字体大小" detail="选择系统已安装的界面字体。">
               <div className="interface-type">
                 <input className="setting-count" type="number" aria-label="自定义界面字号" min={interfaceFontSizes.min} max={interfaceFontSizes.max}
                   key={preferences.interfaceFontSize} defaultValue={preferences.interfaceFontSize} onBlur={event => {
@@ -145,7 +159,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
           </div>
           <h2 className="settings-group-title">窗口阴影</h2>
           <div className="settings-group">
-            <Row label="窗口阴影" detail="显示窗口外侧的阴影。">
+            <Row label="窗口阴影" keywords="阴影档位 阴影颜色" detail="显示窗口外侧的阴影。">
               <button className="switch" type="button" role="switch" aria-label="窗口阴影" aria-checked={preferences.windowShadow.enabled}
                 onClick={() => onChange({ windowShadow: { ...preferences.windowShadow, enabled: !preferences.windowShadow.enabled } })} />
             </Row>
@@ -168,9 +182,9 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
           </div>
           <h2 className="settings-group-title">文档</h2>
           <div className="settings-group">
-            <Row label="文档主题"><Choices value={preferences.documentTheme} choices={ [['classic','标准'], ['paper','纸张'], ['mono','等宽']] }
+            <Row label="文档主题" keywords="纸张 等宽 标准"><Choices value={preferences.documentTheme} choices={ [['classic','标准'], ['paper','纸张'], ['mono','等宽']] }
               onChange={documentTheme => onChange({ documentTheme })} /></Row>
-            <Row label="正文字号" detail="10–40 px，适用于 Markdown、侧边目录、大纲和每日小记。Ctrl＋滚轮可调整字号。">
+            <Row label="正文字号" keywords="文档字体大小 正文字体大小" detail="10–40 px，适用于 Markdown、侧边目录、大纲和每日小记。Ctrl＋滚轮可调整字号。">
               <input className="setting-count" type="number" aria-label="正文字号" min={documentFontSizes.min} max={documentFontSizes.max} step={1}
                 key={preferences.documentFontSize} defaultValue={preferences.documentFontSize} onBlur={event => {
                   const value = event.currentTarget.valueAsNumber
@@ -199,7 +213,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
           <div className="settings-group">
             <Row label="文档目录位置"><Choices value={preferences.markdownOutline.position} choices={ [['left','左侧'], ['right','右侧']] }
               onChange={position => onChange({ markdownOutline: { ...preferences.markdownOutline, position } })} /></Row>
-            <Row label="代码块自动换行">
+            <Row label="代码块自动换行" keywords="代码 换行 折行">
               <button className="switch" role="switch" aria-label="代码块自动换行" aria-checked={preferences.codeBlocks.wrap}
                 onClick={() => onChange({ codeBlocks: { ...preferences.codeBlocks, wrap: !preferences.codeBlocks.wrap } })} />
             </Row>
@@ -234,7 +248,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
               </Row>
             </Group>
             <Group title="网络与搜索">
-              <Row label="自动下载网络图片" detail="关闭后按需加载 Markdown 中的网络图片。">
+              <Row label="自动下载网络图片" keywords="远程图片 网络图片" detail="关闭后按需加载 Markdown 中的网络图片。">
                 <button className="switch" role="switch" aria-label="自动下载网络图片" aria-checked={preferences.remoteImages}
                   onClick={() => onChange({ remoteImages: !preferences.remoteImages })} />
               </Row>
@@ -258,7 +272,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
                   <button className="tool-button" onClick={() => onLibraryChange()}>更改位置…</button>
                 </div>
               </Row>
-              <Row label="本机文件显示条数" detail="文件和文件夹合计，最多显示 500 条。">
+              <Row label="本机文件显示条数" keywords="最近打开 最近记录" detail="文件和文件夹合计，最多显示 500 条。">
                 <input className="setting-count" type="number" min={1} max={recentFilesLimit} aria-label="本机文件显示条数"
                   key={preferences.recentLimit} defaultValue={preferences.recentLimit}
                   onBlur={event => {
@@ -276,7 +290,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
                 <button className="switch" type="button" role="switch" aria-label="显示附件目录" aria-checked={preferences.showAttachmentDirectories}
                   onClick={() => onChange({ showAttachmentDirectories: !preferences.showAttachmentDirectories })} />
               </Row>
-              <Row label="附件目录" detail={preferences.attachmentMode === 'fixed' ? preferences.attachmentDirectory : '相对路径以当前文档所在目录为基准。'}>
+              <Row label="附件目录" keywords="附件文件夹名称 相对路径 固定附件目录" detail={preferences.attachmentMode === 'fixed' ? preferences.attachmentDirectory : '相对路径以当前文档所在目录为基准。'}>
                 <Choices value={preferences.attachmentMode} choices={ [['relative', '相对路径'], ['fixed', '固定目录']] }
                   onChange={mode => {
                     if (mode === preferences.attachmentMode) return
@@ -309,7 +323,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
               </Row>
             </Group>
             <Group title="每日小记">
-              <Row label="自动清理空小记" detail="将最近几天的空小记移到系统回收站，保留今天和草稿。">
+              <Row label="自动清理空小记" keywords="空小记清理天数 日记 日志" detail="将最近几天的空小记移到系统回收站，保留今天和草稿。">
                 <button className="switch" role="switch" aria-label="自动清理空小记" aria-checked={preferences.journalCleanup}
                   onClick={() => onChange({ journalCleanup: !preferences.journalCleanup })} />
               </Row>
@@ -329,7 +343,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
           </>}
           {page === '应用更新' && <>
             <Group title="版本状态">
-              <Row label="软件更新" detail={updateProgress?.state === 'ready' ? release?.update?.version + ' 已下载'
+              <Row label="软件更新" keywords="检查更新 下载更新 版本" detail={updateProgress?.state === 'ready' ? release?.update?.version + ' 已下载'
                 : installing ? '正在准备安装…' : release?.update ? '可下载 ' + release.update.version
                 : release ? '已是当前发布渠道的最新版本。' : undefined}>
                 <div className="setting-actions">
@@ -363,7 +377,7 @@ export function Settings({ preferences, platform, library, windowsAcrylic, macRe
             </Group>}
           </>}
           {page === '关于' && <Group title="应用信息">
-            <Row label="Ymd" detail={version ? '当前版本 ' + version : '本地 Markdown 与 Excalidraw 编辑器。'} />
+            <Row label="Ymd" keywords="版本号" detail={version ? '当前版本 ' + version : '本地 Markdown 与 Excalidraw 编辑器。'} />
             <Row label="源代码"><div className="setting-actions">
               <button className="tool-button" onClick={() => onOpenRelease('https://github.com/junyi-deep/Ymd')}>在 GitHub 查看</button>
             </div></Row>

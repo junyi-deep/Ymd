@@ -18,7 +18,7 @@ export interface Projection {
   blocks: Block[]
   separator?: string
   afterSeparator?: string
-  original?: { source: string; signature: string }
+  original?: { source: string; content: BlockContent[] }
 }
 
 const markdown = parser.configure([GFM, markdownImageTags, typoraMarkdown])
@@ -39,8 +39,22 @@ export function orderedMarkers(nodes: Block[]) {
   })
 }
 
-function signature(blocks: Block[]): string {
-  return JSON.stringify(blocks, (key, value) => key === 'id' ? undefined : value)
+// Keep references to the original strings, not a second serialized document.
+// Block objects can be edited in place and map edits can regenerate their IDs.
+type BlockContent = { marker: string; text: string; children?: BlockContent[] }
+
+function snapshot(nodes: Block[]): BlockContent[] {
+  return nodes.map(({ marker, text, children }) => ({ marker, text, children: children.length ? snapshot(children) : undefined }))
+}
+
+function sameContent(nodes: Block[], original: BlockContent[]): boolean {
+  if (nodes.length !== original.length) return false
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index], other = original[index]
+    if (node.text !== other.text || node.marker !== other.marker) return false
+    if (other.children ? !sameContent(node.children, other.children) : node.children.length > 0) return false
+  }
+  return true
 }
 
 export function projectList(text: string): Projection {
@@ -129,7 +143,7 @@ export function projectList(text: string): Projection {
   const from = rawPosition(list.from + offset)
   const to = rawPosition(end + offset)
   return { before: text.slice(0, from), after: text.slice(to), newline, blocks,
-    original: { source: text.slice(from, to), signature: signature(blocks) } }
+    original: { source: text.slice(from, to), content: snapshot(blocks) } }
 
   function rawPosition(position: number) {
     let result = position
@@ -166,18 +180,27 @@ export function diagramBodyLines(text: string) {
 export function writeList(projection: Projection, blocks: Block[]) {
   const { before, after, newline, original } = projection
   if (!blocks.length && !original) return before + after
-  if (original && signature(blocks) === original.signature) return before + original.source + after
-  const write = (nodes: Block[], indent: string): string[] => nodes.flatMap((node, index) => {
-    const ordered = orderedListMarker.exec(node.marker)
-    const previous = nodes[index - 1]
-    // Only an ordered marker starting at one can interrupt the previous item's paragraph.
-    const marker = ordered && previous && orderedListMarker.exec(previous.marker)?.[2] !== ordered[2]
-      ? '1' + ordered[2] : node.marker
-    const left = indent + ' '.repeat(marker.length + 1)
-    const [first, ...rest] = node.text.split('\n')
-    return [indent + marker + (first ? ' ' + first : ''), ...rest.map(line => left + line), ...write(node.children, left)]
-  })
-  const list = blocks.length ? (projection.separator ?? '') + write(blocks, '').join(newline) : ''
+  if (original && sameContent(blocks, original.content)) return before + original.source + after
+  const lines: string[] = []
+  function write(nodes: Block[], indent: string) {
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index]
+      const ordered = orderedListMarker.exec(node.marker)
+      const previous = nodes[index - 1]
+      // Only an ordered marker starting at one can interrupt the previous item's paragraph.
+      const marker = ordered && previous && orderedListMarker.exec(previous.marker)?.[2] !== ordered[2]
+        ? '1' + ordered[2] : node.marker
+      const end = node.text.indexOf('\n')
+      const first = end < 0 ? node.text : node.text.slice(0, end)
+      lines.push(indent + marker + (first ? ' ' + first : ''))
+      if (end < 0 && !node.children.length) continue
+      const left = indent + ' '.repeat(marker.length + 1)
+      if (end >= 0) for (const line of node.text.slice(end + 1).split('\n')) lines.push(left + line)
+      if (node.children.length) write(node.children, left)
+    }
+  }
+  write(blocks, '')
+  const list = blocks.length ? (projection.separator ?? '') + lines.join(newline) : ''
   return before + list + (blocks.length ? (projection.afterSeparator ?? '') : '') + after
 }
 

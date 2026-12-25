@@ -82,6 +82,34 @@ async function check(window) {
   await click('button[aria-label="确认删除 Drop sample.md"]')
   await wait('Boolean(' + query('.home-screen') + ')', 'Deleting the active local file returns home even with other sessions')
   assert.equal(existsSync(drop), false)
+
+  // A standalone selection grants the file, not the parent. A successful
+  // rename must transfer the grant, and recent records must omit drafts.
+  const renamed = path.join(outside, 'Renamed.md')
+  await click('.sidebar .tree-row[title="Keep another.md"]')
+  await content('Other document text')
+  await evaluate(`${query('.document-name')}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
+  await wait('Boolean(' + query('.document-rename') + ')', 'Inline rename is available')
+  await evaluate(`(() => {
+    const input = document.querySelector('.document-rename')
+    input.select()
+    document.execCommand('insertText', false, 'Renamed')
+    input.blur()
+  })()`)
+  await wait(`${query('.document-name')}?.textContent === 'Renamed.md'`, 'Blur renames the active local document')
+  const file = JSON.stringify(renamed)
+  const version = await evaluate(`window.desktop.readDocumentState(${file}).then(item => item.version)`)
+  assert.equal(await evaluate(`window.desktop.readDocumentState(${file}, ${JSON.stringify(version)})`), 'unchanged')
+  const changes = await evaluate(`window.desktop.mutateTree({ operation: 'copy', entries: [
+    { path: ${file}, kind: 'markdown', name: 'Renamed.md', text: 'Unsaved copy' },
+  ] })`)
+  assert.equal(changes[0].error, undefined)
+  assert.equal(await fs.readFile(changes[0].target.path, 'utf8'), 'Unsaved copy')
+  assert.equal(await fs.readFile(renamed, 'utf8'), '# Other document text')
+  for (const entry of [changes[0].target, ...await evaluate('window.desktop.listRecent()'),
+    ...JSON.parse(await fs.readFile(path.join(profile, 'recent.json'), 'utf8'))]) {
+    assert.ok(!('text' in entry || 'version' in entry), 'Document data stays out of tree and recent entries')
+  }
   console.log('Verified cold and warm open, file drag/drop, local removal and deletion on ' + process.platform)
 }
 

@@ -1,7 +1,8 @@
 import { watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
 
-type Directory = { files: Set<string>; watcher?: FSWatcher }
+const nameKey = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
+type Directory = { files: Map<string, Set<string>>; watcher?: FSWatcher }
 
 export class DocumentWatcher {
   private readonly subscriptions = new Map<number, Set<string>>()
@@ -29,12 +30,20 @@ export class DocumentWatcher {
   }
 
   private reconcile() {
-    const next = new Map<string, Set<string>>()
+    const next = new Map<string, Directory['files']>()
     for (const files of this.subscriptions.values()) for (const file of files) {
       const parent = path.dirname(file)
       let names = next.get(parent)
-      if (!names) next.set(parent, names = new Set())
-      names.add(file)
+      if (!names) next.set(parent, names = new Map())
+      const key = nameKey(path.basename(file))
+      let targets = names.get(key)
+      if (!targets) names.set(key, targets = new Set())
+      targets.add(file)
+    }
+    for (const [file, timer] of this.timers) {
+      if (next.get(path.dirname(file))?.get(nameKey(path.basename(file)))?.has(file)) continue
+      clearTimeout(timer)
+      this.timers.delete(file)
     }
     for (const [parent, directory] of this.directories) if (!next.has(parent)) {
       directory.watcher?.close()
@@ -48,11 +57,12 @@ export class DocumentWatcher {
       try {
         const current = directory
         current.watcher = watch(parent, { persistent: false }, (_, name) => {
-          const key = process.platform === 'win32' ? name?.toLowerCase() : name
-          for (const file of current.files) {
-            const basename = path.basename(file)
-            if (!key || key === (process.platform === 'win32' ? basename.toLowerCase() : basename)) this.changed(file)
+          if (!name) {
+            for (const files of current.files.values()) for (const file of files) this.changed(file)
+            return
           }
+          const matches = current.files.get(nameKey(name))
+          if (matches) for (const file of matches) this.changed(file)
         })
         current.watcher.on('error', () => {
           current.watcher?.close()

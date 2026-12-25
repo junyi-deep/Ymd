@@ -31,6 +31,17 @@ function lines(chunk: Chunk, doc: Text, isLeft: boolean) {
   return { first, last: to === from ? first - 1 : doc.lineAt(end).number }
 }
 
+function firstChunkAt(chunks: readonly Chunk[], position: number, isLeft: boolean) {
+  let low = 0, high = chunks.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    const chunk = chunks[middle]
+    if ((isLeft ? chunk.endA : chunk.endB) < position) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
 function lineHighlights(isLeft: boolean, detail: DiffDetail, other: () => Text, cache: WeakMap<Chunk, Map<number, readonly Change[]>>) {
   return ViewPlugin.fromClass(class {
     decorations
@@ -49,10 +60,9 @@ function lineHighlights(isLeft: boolean, detail: DiffDetail, other: () => Text, 
       const selected = view.state.field(selectedChunk)
       for (const range of view.visibleRanges) {
         const start = doc.lineAt(range.from).number, end = doc.lineAt(range.to).number
-        for (let index = 0; index < chunks.length; index++) {
+        for (let index = firstChunkAt(chunks, range.from, isLeft); index < chunks.length; index++) {
           const chunk = chunks[index]
           if ((isLeft ? chunk.fromA : chunk.fromB) > range.to) break
-          if ((isLeft ? chunk.endA : chunk.endB) < range.from) continue
           const here = lines(chunk, doc, isLeft)
           const there = lines(chunk, otherDoc, !isLeft)
           const paired = here.last - here.first === there.last - there.first
@@ -133,9 +143,10 @@ export function GitMergeEditor({ left, right, full, split, detail, apply, contro
         const view = merge.current
         if (!view || event.button !== 0 || !(event.target instanceof Element) || !event.target.closest('.cm-line')) return
         const point = editor.posAtCoords({ x: event.clientX, y: event.clientY })
-        const found = point === null ? -1 : view.chunks.findIndex(chunk =>
-          point >= (isLeft ? chunk.fromA : chunk.fromB) && point <= (isLeft ? chunk.endA : chunk.endB))
-        if (found >= 0 && found !== index.current) select(view, found, false)
+        if (point === null) return
+        const found = firstChunkAt(view.chunks, point, isLeft)
+        const chunk = view.chunks[found]
+        if (chunk && found !== index.current && point >= (isLeft ? chunk.fromA : chunk.fromB)) select(view, found, false)
       } }),
     ]
     const view = new MergeView({

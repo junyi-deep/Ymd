@@ -1,12 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { AppWindow, ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FilePlus2, FileText, FolderInput, Folders, Home, ListChecks, ListTree, Network, PanelLeft, LocateFixed, Minus, Pencil, Pin, Plus, Save, Search, Settings2, Shapes, Square, Star, Trash2, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { CalendarDays, Check, ChevronRight, CircleAlert, Copy, FilePlus2, FileText, FolderInput, FolderOpen, Home, ListTree, Network, PanelLeft, LocateFixed, Minus, Save, Search, Shapes, Square, X } from 'lucide-react'
 import { defaultPreferences, defaultUpdateProxy, documentFontSizes, windowBlurTint, windowMaterialFor, type Command, type DocumentFile, type EditorMode, type Entry, type FileKind, type JournalDay, type JournalList, type Preferences, type RecoveryEntry, type Scope, type SearchHit, type TreeChange, type TreeMutation, type UpdateProxyInput, type VersionStatus } from '../shared/contracts'
 import { documentLinkPath } from './documentLinks'
 import { documentModePaths, moveDocumentMode } from './documentModes'
 import { RenameInput } from './RenameInput'
-import { FileTreeRow, FilesTree, type TreeDrag, type TreeRename } from './FilesTree'
+import { useSidebarState, WorkspaceSidebar } from './WorkspaceSidebar'
+import { IconButton } from './IconButton'
 import type { SettingsPage } from './Settings'
-import { PaneResize } from './PaneResize'
+import { useDocumentSync } from './useDocumentSync'
 import { useFileMarks } from './useFileMarks'
 import { useDocuments, type Session } from './documents'
 import type { OutlineSession } from './editors/outlineEditing'
@@ -17,7 +18,6 @@ import { mapDocumentPath, mapDocumentSheets, registerMapDocument, registeredMapP
 import { findTopic, type TopicLink } from './editors/mapTopicLinks'
 import { shortcutLabel, shortcutValue, type AppShortcut } from '../shared/shortcuts'
 import { moveOutlineDepth, outlineDepthPaths } from './editors/markdownOutlineDepth'
-import { MarkdownMenu, type MenuItem } from './editors/MarkdownMenu'
 
 const Settings = lazy(() => import('./Settings').then(module => ({ default: module.Settings })))
 const SearchDialog = lazy(() => import('./SearchDialog').then(module => ({ default: module.SearchDialog })))
@@ -32,8 +32,11 @@ const modes = [
   { value: 'map', label: '思维导图', icon: Network },
 ] as const
 
-function IconButton({ label, children, click, disabled }: { label: string; children: ReactNode; click: () => void; disabled?: boolean }) {
-  return <button className="icon-button" type="button" aria-label={label} title={label} onClick={click} disabled={disabled}>{children}</button>
+// Keep event props stable across edits while always reading the latest committed session.
+function useEvent<Args extends unknown[], Result>(action: (...args: Args) => Result) {
+  const latest = useRef(action)
+  useLayoutEffect(() => { latest.current = action })
+  return useCallback((...args: Args) => latest.current(...args), [])
 }
 
 type Prompt =
@@ -45,7 +48,6 @@ type Prompt =
 
 export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop.initialize> }) {
   const sessions = useDocuments()
-  const marks = useFileMarks()
   const active = sessions.active
   const [library, setLibrary] = useState<Entry>()
   const [journalRoot, setJournalRoot] = useState<Entry>()
@@ -54,12 +56,8 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
   const [recent, setRecent] = useState<Entry[]>([])
   const [defaultStickerDirectory, setDefaultStickerDirectory] = useState('')
   const [documentHistory, setDocumentHistory] = useState<Entry[]>([])
-  const [treeMenu, setTreeMenu] = useState<{ kind: 'create' | 'open' | 'entry' | 'batch'; target?: Entry; x: number; y: number; recent?: boolean; anchor?: HTMLButtonElement }>()
-  const [batch, setBatch] = useState<Map<string, Entry>>()
-  const [batchScope, setBatchScope] = useState<'library' | 'local'>('library')
-  const [revealLocalPath, setRevealLocalPath] = useState<string>()
-  const [renamingEntry, setRenamingEntry] = useState<{ entry: Entry; name: string }>()
-  const draggingEntry = useRef<{ entry: Entry; reorderable: boolean }>(undefined)
+  const sidebarState = useSidebarState()
+  const { batch, setBatch, setRevealLocalPath, setRenamingEntry } = sidebarState
   const [windowsAcrylic, setWindowsAcrylic] = useState(false)
   const [platform, setPlatform] = useState('')
   const [maximized, setMaximized] = useState(false)
@@ -85,10 +83,9 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
   const findHost = useRef<HTMLDivElement>(null)
   const [prompt, setPrompt] = useState<Prompt>()
   const [recoveries, setRecoveries] = useState<RecoveryEntry[]>([])
-  const deferredConflicts = useRef(new Map<string, Session['disk']>())
-  const refreshDocuments = useRef<(path?: string) => void>(() => {})
-  const autoSaveTimers = useRef(new Map<string, { text: string; version: string; timer: number }>())
+  const deferredConflicts = useRef(new Map<string, string | null | undefined>())
   const [notice, setNotice] = useState('')
+  const marks = useFileMarks(setNotice)
   const [busy, setBusy] = useState(false)
   const [importing, setImporting] = useState(false)
   const importPending = useRef(false)
@@ -159,17 +156,11 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     const unsubscribeExternalOpen = window.desktop.onExternalOpen(files => externalOpen.current(files))
     const query = matchMedia('(prefers-color-scheme: dark)')
     const onTheme = () => setSystemDark(query.matches)
-    const onFocus = () => {
-      setRevision(value => value + 1)
-      const paths = sessions.latest.current.map(document => document.path)
-      void window.desktop.watchDocuments(paths).catch(() => {})
-      refreshDocuments.current()
-    }
+    const onFocus = () => setRevision(value => value + 1)
     query.addEventListener('change', onTheme)
     const unsubscribeTransparency = window.desktop.onReducedTransparency(setMacReducesTransparency)
     window.addEventListener('focus', onFocus)
     const unsubscribeUpdate = window.desktop.onUpdateStatus(setRelease)
-    const unsubscribeDocuments = window.desktop.onDocumentChanged(path => refreshDocuments.current(path))
     const unsubscribePreferences = window.desktop.onPreferences(next => { lastPreferences.current = next; setPreferences(next) })
     const unsubscribeRecovery = window.desktop.onRecoveryList(setRecoveries)
     const unsubscribeHistory = window.desktop.onDocumentHistory(setDocumentHistory)
@@ -185,7 +176,6 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
       unsubscribe()
       unsubscribeTransparency()
       unsubscribeUpdate()
-      unsubscribeDocuments()
       unsubscribePreferences()
       unsubscribeRecovery()
       unsubscribeHistory()
@@ -256,97 +246,60 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
   useEffect(() => {
     if (!settings || prompt || searchOpen) return
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) setSettings(false)
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented) setSettings(false)
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [settings, prompt, searchOpen])
 
   useEffect(() => {
-    if (!batch || prompt || searchOpen || treeMenu || settings) return
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented &&
-          !(event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), textarea, [contenteditable]'))) {
-        event.preventDefault()
-        setBatch(undefined)
-      }
-    }
-    window.addEventListener('keydown', onEscape, true)
-    return () => window.removeEventListener('keydown', onEscape, true)
-  }, [batch, prompt, searchOpen, treeMenu, settings])
-
-  useEffect(() => {
     if (prompt && modal.current && !modal.current.open) modal.current.showModal()
     if (!prompt && modal.current?.open) modal.current.close()
   }, [prompt])
 
-  refreshDocuments.current = path => {
-    for (const document of sessions.latest.current) {
-      if (path && document.path !== path) continue
-      void sessions.refresh(document.path, active?.path === document.path ? () => flushEditor.current?.() : undefined)
-        .catch(error => { if (path) setNotice(message(error)) })
-    }
-  }
-  const watchedDocuments = sessions.documents.map(document => document.path).join('\0')
-  useEffect(() => {
-    void window.desktop.watchDocuments(watchedDocuments ? watchedDocuments.split('\0') : [])
-      .then(() => refreshDocuments.current()).catch(() => {})
-  }, [watchedDocuments])
+  const flushIfActive = useEvent((path: string) => {
+    if (active?.path === path) flushEditor.current?.()
+  })
+  const reportSyncError = useEvent((error: unknown) => setNotice(message(error)))
+  useDocumentSync(sessions, preferences.autoSave, flushIfActive, reportSyncError)
 
+  const diskVersion = (item?: Session) => item?.disk === null ? null : item?.disk?.version
   useEffect(() => {
-    const timers = autoSaveTimers.current
-    for (const [path, pending] of timers) {
-      const document = sessions.documents.find(item => item.path === path)
-      if (!preferences.autoSave || !document || document.conflict || document.text === document.saved ||
-          document.text !== pending.text || document.version !== pending.version) {
-        window.clearTimeout(pending.timer)
-        timers.delete(path)
-      }
+    for (const path of deferredConflicts.current.keys()) {
+      if (!sessions.documents.some(item => item.path === path && item.conflict)) deferredConflicts.current.delete(path)
     }
-    if (!preferences.autoSave) return
-    for (const document of sessions.documents) {
-      if (document.conflict || document.text === document.saved || timers.has(document.path)) continue
-      const timer = window.setTimeout(() => {
-        timers.delete(document.path)
-        run(() => sessions.save(document.path))
-      }, 1000)
-      timers.set(document.path, { text: document.text, version: document.version, timer })
-    }
-  }, [sessions.documents, preferences.autoSave])
-
-  useEffect(() => {
     if (prompt) return
     const conflict = sessions.documents.find(document => document.conflict && document.text !== document.saved &&
-      (!deferredConflicts.current.has(document.path) || deferredConflicts.current.get(document.path) !== document.disk))
+      (!deferredConflicts.current.has(document.path) || deferredConflicts.current.get(document.path) !== diskVersion(document)))
     if (conflict) setPrompt({ type: 'conflict', path: conflict.path })
   }, [sessions.documents, prompt])
 
   function dismissPrompt() {
     if (prompt?.type === 'close') void window.desktop.cancelClose()
     if (prompt?.type === 'conflict') deferredConflicts.current.set(prompt.path,
-      sessions.latest.current.find(document => document.path === prompt.path)?.disk)
+      diskVersion(sessions.latest.current.find(document => document.path === prompt.path)))
     setPrompt(undefined)
   }
 
-  function within(entry: Entry, path: string, system = platform) {
+  const within = useCallback((entry: Entry, path: string, system = platform) => {
     const normalize = (value: string) => system === 'win32' ? value.toLowerCase() : value
     const source = normalize(entry.path)
     const target = normalize(path)
     return source === target || entry.kind === 'directory' &&
       target.startsWith(source.replace(/[\\/]$/, '') + (system === 'win32' ? '\\' : '/'))
-  }
+  }, [platform])
 
-  function isJournalPath(root: Entry, file: string, system = platform) {
+  const isJournalPath = useCallback((root: Entry, file: string, system = platform) => {
     const name = file.split(/[\\/]/).at(-1)
     if (!name || !/^\d{4}-\d{2}-\d{2}\.md$/.test(name)) return false
     const parent = file.slice(0, -name.length - 1)
     return system === 'win32' ? root.path.toLowerCase() === parent.toLowerCase() : root.path === parent
-  }
+  }, [platform])
 
-  function scopeOf(path: string): Scope {
+  const scopeOf = useCallback((path: string): Scope => {
     if (journalRoot && isJournalPath(journalRoot, path)) return 'journal'
     return library && within(library, path) ? 'library' : 'local'
-  }
+  }, [journalRoot, isJournalPath, library, within])
 
   function showFile(file: Parameters<typeof sessions.open>[0], scope = scopeOf(file.path)) {
     if (active?.path !== file.path) flushEditor.current?.()
@@ -455,7 +408,10 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
   function openDirectory() {
     run(async () => {
       const result = await window.desktop.chooseLocalDirectory()
-      if (result) setRecent(result)
+      if (!result) return
+      setRecent(result)
+      setSidebar(true)
+      if (result[0] && result[0].path !== library?.path) setRevealLocalPath(result[0].path)
     })
   }
 
@@ -520,8 +476,10 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     setSearchOpen(false)
     const intent = ++openIntent.current
     run(async () => {
-      const file = sessions.latest.current.find(document => document.path === hit.path) ?? await window.desktop.read(hit.path)
+      const file = sessions.latest.current.find(document => document.path === hit.path) ??
+        await (documentHistory.some(item => item.path === hit.path) ? window.desktop.openHistoryDocument(hit.path) : window.desktop.read(hit.path))
       if (intent !== openIntent.current) return
+      if (!file) { setNotice('这个文档已不在原位置。'); return }
       showFile(file)
       if (hit.line && file.kind === 'markdown') {
         sessions.patch(file.path, { mode: 'markdown' })
@@ -544,7 +502,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
       })
       return
     }
-    if (path) { outlineSessions.current.delete(path); sessions.close(path) }
+    if (path) { outlineSessions.current.delete(path); viewPositions.current.delete(path); sessions.close(path) }
     else run(async () => {
       await Promise.all(sessions.latest.current.map(document => sessions.journal(document.path, null)))
       await window.desktop.finishClose()
@@ -590,7 +548,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
       requestClose()
     }
     if (prompt) return
-    if (command === 'search') setSearchOpen(value => !value)
+    if (command === 'search') { if (!searchOpen) flushEditor.current?.(); setSearchOpen(value => !value) }
     if (searchOpen) return
     if (command === 'open-file') openFile()
     if (command === 'import-xmind') importWorkbook()
@@ -598,7 +556,13 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     if (command === 'preferences') { flushEditor.current?.(); setSettingsPage('外观'); setSettings(value => !value) }
     if (command === 'save' && active) { flushEditor.current?.(); run(() => sessions.save(active.path)) }
     if (command === 'find') {
-      if (!settings && active?.kind === 'markdown') setFind(value => value + 1)
+      if (settings) {
+        const input = document.querySelector<HTMLInputElement>('.settings-search input')
+        input?.focus()
+        input?.select()
+        return
+      }
+      if (active?.kind === 'markdown') setFind(value => value + 1)
       else setSearchOpen(true)
     }
   }
@@ -636,22 +600,6 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     const name = value.trim()
     if (!name || name === entryName(entry)) cancel()
     else mutateEntries('rename', [entry], name)
-  }
-
-  function startBatch(scope: 'library' | 'local') {
-    setBatchScope(scope)
-    setBatch(new Map())
-    if (scope === 'library' && preferences.libraryCollapsed) updatePreferences({ libraryCollapsed: false })
-    if (scope === 'local' && preferences.localCollapsed) updatePreferences({ localCollapsed: false })
-  }
-
-  function toggleBatch(entry: Entry) {
-    setBatch(current => {
-      const next = new Map(current)
-      if (next.has(entry.path)) next.delete(entry.path)
-      else next.set(entry.path, entry)
-      return next
-    })
   }
 
   function updateTreePaths(changes: TreeChange[], copying: boolean) {
@@ -749,14 +697,6 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     } catch { setNotice('链接无效。') }
   }
 
-  function markedSection(title: string, paths: string[], Icon: typeof Pin) {
-    if (!paths.length) return null
-    return <section><div className="section-heading"><h2>{title}</h2></div>
-      {paths.map(path => <button className="tree-row" key={path} title={path} onClick={() => openPath(path)}
-        data-selected={active?.path === path}><Icon size={15} /><span>{path.split(/[\\/]/).at(-1)}</span></button>)}
-    </section>
-  }
-
   function moveFile(session: Session) {
     relocateFile(session, saved => window.desktop.move(saved.path, saved.version))
   }
@@ -769,15 +709,11 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
       if (!saved) return
       const file = await operation(saved)
       if (!file || file.path === saved.path) return
-      moveOutlineDepth(saved.path, file.path)
-      marks.relocate(saved.path, file.path)
-      relocateMapAppearance(saved.path, file.path, file.name)
-      sessions.close(saved.path)
+      const metadataFailed = updateTreePaths([{ source: saved, target: file }], false)
       showFile(file)
       setRecent(await window.desktop.listRecent())
       setRevision(value => value + 1)
-      try { relocateMapDocument(saved.path, file.path) }
-      catch { setNotice('文件位置已更新，无法更新指向它的主题链接。') }
+      if (metadataFailed) setNotice('文件位置已更新，部分导图信息未能更新。')
     })
   }
 
@@ -788,7 +724,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     if (editing) return <RenameInput className="document-rename" label={inDocument ? '文档标题' : '文档名称'}
       name={rename.name} busy={busy} change={name => setRename({ ...rename, name })}
       save={name => saveRename(rename.session, name, () => setRename(undefined))} cancel={() => setRename(undefined)} />
-    return <button className="document-name" title={session.path} aria-label={'重命名 ' + (inDocument ? basename : session.name)}
+    return <button className="document-name" data-tip={'双击或按 F2 重命名\n' + session.path} title={session.path} aria-label={'重命名 ' + (inDocument ? basename : session.name)}
       onDoubleClick={start} onKeyDown={event => {
         if (event.key === 'F2' || event.key === 'Enter') { event.preventDefault(); start() }
       }}>{inDocument ? basename : session.name}</button>
@@ -797,27 +733,6 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
   const filenameTitle = active && active.scope !== 'journal' && preferences.showFilenameTitle
     ? <h1 className="filename-title">{documentName(active, true)}</h1> : undefined
 
-  function tree(entry: Entry, scope: Scope, expanded: boolean) {
-    return <FilesTree key={entry.path} directory={entry} active={settings ? undefined : active?.path} {...{ revision, expanded }}
-      onOpen={file => openPath(file.path, scope)}
-      onCreate={(target, x, y) => setTreeMenu({ kind: 'create', target, x, y })}
-      selection={scope === batchScope ? batch : undefined} onSelect={scope === batchScope ? toggleBatch : undefined}
-      menuPath={treeMenu?.target?.path}
-      expandedPaths={expandedFolders} hiddenPaths={scope === 'local' ? hiddenLocalEntries : undefined}
-      onToggle={(folder, open) => run(() => window.desktop.setFolderExpanded(folder.path, open))}
-      onDelete={busy ? undefined : target => mutateEntries('trash', [target])}
-      onRemove={scope === 'local' ? removeLocalEntry : undefined}
-      reorderable={scope === 'local'} drag={!busy ? treeDrag : undefined} rename={treeRename}
-      onMenu={(target, x, y) => {
-        if (scope === batchScope && batch) {
-          if (!batch.has(target.path)) toggleBatch(target)
-          setTreeMenu({ kind: 'batch', target, x, y })
-        } else setTreeMenu({ kind: 'entry', target, x, y, recent: scope === 'local' && target.path === entry.path })
-      }}
-      onExpand={scope === 'local' ? directory => {
-        void window.desktop.touchRecent(directory.path).catch(() => {})
-      } : undefined} />
-  }
   function removeLocalEntries(entries: Entry[], clearSelection = false) {
     const affected = active?.scope === 'local' && entries.some(entry => within(entry, active.path))
     if (affected) flushEditor.current?.()
@@ -828,25 +743,6 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
       if (affected && intent === openIntent.current) home()
     })
   }
-  function removeLocalEntry(entry: Entry) { removeLocalEntries([entry]) }
-
-  useEffect(() => {
-    if (!revealLocalPath || !sidebar || settings) return
-    const tree = document.getElementById('local-section-files')
-    if (!tree) return
-    const reveal = () => {
-      const row = tree.querySelector<HTMLElement>('[data-tree-path="' + CSS.escape(revealLocalPath) + '"]')
-      if (row) {
-        row.scrollIntoView({ block: 'nearest' })
-        setRevealLocalPath(undefined)
-      }
-    }
-    const observer = new MutationObserver(reveal)
-    observer.observe(tree, { childList: true, subtree: true })
-    reveal()
-    return () => observer.disconnect()
-  }, [revealLocalPath, sidebar, settings])
-
   const viewingJournal = active?.scope === 'journal'
   useEffect(() => {
     if (!viewingJournal) return
@@ -855,6 +751,16 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
       error => { if (current) setNotice(message(error)) })
     return () => { current = false }
   }, [viewingJournal])
+
+  const sidebarActions = {
+    run: useEvent(run), scopeOf, within, updatePreferences: useEvent(updatePreferences),
+    openPath: useEvent(openPath), openJournal: useEvent(openJournal), openFile: useEvent(openFile), openDirectory: useEvent(openDirectory),
+    create: useEvent(create), createFolder: useEvent(createFolder), startTreeRename: useEvent(startTreeRename),
+    mutateEntries: useEvent(mutateEntries), removeLocalEntries: useEvent(removeLocalEntries),
+    saveTreeRename: useEvent((entry: Entry, name: string) => saveRename(entry, name, () => setRenamingEntry(undefined))),
+    confirmTrash: useEvent((entries: Entry[]) => setPrompt({ type: 'tree-trash', entries })),
+    openSettings: useEvent((page: SettingsPage) => { flushEditor.current?.(); setSettingsPage(page); setSettings(true) }),
+  }
 
   if (!library) return <div className="startup">{notice || '正在打开文档库…'}</div>
 
@@ -866,81 +772,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     const key = shortcutValue(preferences.shortcuts, id, platform)
     return key ? <kbd aria-hidden="true">{shortcutLabel(key, platform)}</kbd> : <ChevronRight size={16} />
   }
-  const attachmentNames = new Set(['assets', preferences.attachmentFolder, ...(preferences.attachmentFolders ?? [])].map(name => name.toLowerCase()))
-  const fixedAttachments = [preferences.attachmentDirectory, ...(preferences.attachmentDirectories ?? [])].filter((directory): directory is string => !!directory)
-  const local = recent.filter(entry => entry.path !== library.path && (entry.kind === 'directory'
-    ? preferences.showAttachmentDirectories || !attachmentNames.has(entry.name.toLowerCase()) &&
-      !fixedAttachments.some(directory => platform === 'win32' ? directory.toLowerCase() === entry.path.toLowerCase() : directory === entry.path)
-    : scopeOf(entry.path) === 'local')).slice(0, preferences.recentLimit)
-  const expandedFolders = new Set(preferences.expandedFolders)
-  const hiddenLocalEntries = new Set(preferences.hiddenLocalEntries)
-  const treeRename: TreeRename | undefined = renamingEntry && {
-    path: renamingEntry.entry.path, name: renamingEntry.name, busy,
-    change: name => setRenamingEntry({ ...renamingEntry, name }),
-    save: name => saveRename(renamingEntry.entry, name, () => setRenamingEntry(undefined)),
-    cancel: () => setRenamingEntry(undefined),
-  }
   const activeScope = active && scopeOf(active.path)
-  const treeDrag: TreeDrag = {
-    start: (entry, reorderable) => { draggingEntry.current = { entry, reorderable } },
-    end: () => { draggingEntry.current = undefined },
-    allowed: (target, place) => {
-      const source = draggingEntry.current
-      return !!source && source.entry.path !== target.path && (place === 'inside'
-        ? !within(source.entry, target.path) && scopeOf(source.entry.path) === scopeOf(target.path)
-        : source.reorderable)
-    },
-    move: (target, place) => {
-      const source = draggingEntry.current
-      draggingEntry.current = undefined
-      if (!source) return
-      if (place === 'inside') mutateEntries('move', [source.entry], undefined, false, target.path)
-      else run(async () => setRecent(await window.desktop.reorderRecent(source.entry.path, target.path, place === 'after')))
-    },
-  }
-  const newItems = (directory: Entry): MenuItem[] => [
-    { label: 'Markdown 文档', icon: <FilePlus2 size={16} />, run: () => create('markdown', directory, true) },
-    { label: '绘图文件', icon: <Shapes size={16} />, run: () => create('drawing', directory, true) },
-    { label: '文件夹', icon: <FolderInput size={16} />, run: () => createFolder(directory, true) },
-  ]
-  const chosen = [...(batch?.values() ?? [])]
-  const batchItems: MenuItem[] = [
-    { label: '创建副本', icon: <Copy size={16} />, disabled: !chosen.length, run: () => mutateEntries('copy', chosen, undefined, true) },
-    { label: '移动到…', icon: <FolderInput size={16} />, disabled: !chosen.length, run: () => mutateEntries('move', chosen, undefined, true) },
-    ...(batchScope === 'local' ? [{ label: '移除', icon: <Minus size={16} />, disabled: !chosen.length, run: () => removeLocalEntries(chosen, true) }] : []),
-    { label: '删除', icon: <Trash2 size={16} />, disabled: !chosen.length, run: () => setPrompt({ type: 'tree-trash', entries: chosen }) },
-  ]
-  const treeItems: MenuItem[] = treeMenu?.kind === 'batch' ? batchItems : treeMenu?.kind === 'open' ? [
-    { label: '新建窗口', icon: <AppWindow size={16} />, run: () => run(() => window.desktop.newWindow()) },
-    { label: '打开文件…', icon: <FileText size={16} />, run: openFile },
-    { label: '打开文件夹…', icon: <FolderInput size={16} />, run: openDirectory },
-  ] : treeMenu?.kind === 'entry' && treeMenu.target ? (() => {
-    const { target } = treeMenu
-    const items: MenuItem[] = [{ label: '在文件管理器中显示', icon: <LocateFixed size={16} />,
-      run: () => run(() => window.desktop.reveal(target.path, target.kind === 'directory')) }]
-    if (target.kind === 'directory') items.unshift({ label: '新建', icon: <Plus size={16} />, children: newItems(target) })
-    else {
-      items.unshift({ label: '在新窗口打开', icon: <AppWindow size={16} />, run: () => run(() => window.desktop.newWindow(target.path)) })
-      items.push({ label: marks.pinned.includes(target.path) ? '取消置顶' : '置顶', icon: <Pin size={16} />, run: () => marks.toggle('pinned', target.path) })
-      items.push({ label: marks.starred.includes(target.path) ? '取消收藏' : '收藏', icon: <Star size={16} />, run: () => marks.toggle('starred', target.path) })
-    }
-    if (scopeOf(target.path) === 'library') {
-      items.push({ label: '创建副本', icon: <Copy size={16} />, run: () => mutateEntries('copy', [target]) })
-      items.push({ label: '移动到…', icon: <FolderInput size={16} />, run: () => mutateEntries('move', [target]) })
-    } else {
-      items.unshift({ label: '导入到我的文档', icon: <FolderInput size={16} />, run: () => mutateEntries('import', [target]) })
-    }
-    items.push({ label: '重命名', icon: <Pencil size={16} />, run: () => startTreeRename(target) })
-    if (scopeOf(target.path) === 'library') items.push({ label: '删除', icon: <Trash2 size={16} />, separator: true,
-      run: () => setPrompt({ type: 'tree-trash', entries: [target] }) })
-    if (treeMenu.recent) items.push({ label: '从最近记录移除', icon: <Minus size={16} />, separator: true, run: () => removeLocalEntry(target) })
-    return items
-  })() : newItems(treeMenu?.target ?? library)
-  const menuAt = (event: MouseEvent<HTMLButtonElement>, kind: 'create' | 'open', target?: Entry) => {
-    const anchor = event.currentTarget
-    const rect = anchor.getBoundingClientRect()
-    setTreeMenu(current => current?.anchor === anchor ? undefined : { kind, target, x: rect.left, y: rect.bottom + 4, anchor })
-  }
   const home = () => { flushEditor.current?.(); ++openIntent.current; setSettings(false); sessions.showHome() }
   const saveStatus = active && <button type="button" className="tool-button save-status" aria-label={dirty ? '保存' : '已保存'}
     disabled={!dirty && active.mode !== 'map'} onClick={() => commandRef.current('save')}>
@@ -1077,76 +909,9 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
         onOpenDirectory={() => run(() => window.desktop.openLibraryDirectory())}
         onOpenMarkdownDefaults={() => run(() => window.desktop.openMarkdownDefaults())}
         onChange={updatePreferences} /></Suspense> : <>
-        {sidebar && <aside className="sidebar">
-          <div className="sidebar-scroll">
-            <button className="tree-row journal-nav" type="button" data-selected={viewingJournal} onClick={() => openJournal()}>
-              <CalendarDays size={17} /><span>每日小记</span>
-            </button>
-            {markedSection('置顶', marks.pinned, Pin)}
-            {markedSection('收藏', marks.starred, Star)}
-            <section>
-              <div className="section-heading"><h2><button type="button" className="section-toggle" aria-expanded={!preferences.libraryCollapsed} aria-controls="library-section-files"
-                onClick={() => updatePreferences({ libraryCollapsed: !preferences.libraryCollapsed })}>
-                {preferences.libraryCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}我的文档</button></h2>
-                <div className="section-actions">
-                  {batch && batchScope === 'library' ? <>
-                    <button className="icon-button" type="button" aria-label="全选我的文档" title="全选" onClick={() => run(async () => {
-                      const entries = await window.desktop.list(library.path)
-                      setBatch(current => entries.every(entry => current?.has(entry.path)) ? new Map() : new Map(entries.map(entry => [entry.path, entry])))
-                    })}><Check size={15} /></button>
-                    <IconButton label="退出批量操作" click={() => setBatch(undefined)}><X size={17} /></IconButton>
-                  </> : <>
-                    <IconButton label="批量操作" click={() => startBatch('library')}><ListChecks size={16} /></IconButton>
-                    <button className="icon-button" type="button" aria-label="在我的文档新建" title="新建" aria-haspopup="menu"
-                      onClick={event => menuAt(event, 'create', library)}><Plus size={17} /></button>
-                  </>}
-                </div>
-              </div>
-              <div id="library-section-files">{!preferences.libraryCollapsed && tree(library, 'library', true)}</div>
-            </section>
-            <section>
-              <div className="section-heading"><h2><button type="button" className="section-toggle" aria-expanded={!preferences.localCollapsed} aria-controls="local-section-files"
-                onClick={() => updatePreferences({ localCollapsed: !preferences.localCollapsed })}>
-                {preferences.localCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}本机文件</button></h2>
-                <div className="section-actions">
-                {batch && batchScope === 'local' ? <>
-                  <IconButton label="全选本机文件" click={() => setBatch(current => local.every(entry => current?.has(entry.path))
-                    ? new Map() : new Map(local.map(entry => [entry.path, entry])))}><Check size={15} /></IconButton>
-                  <IconButton label="退出本机文件批量操作" click={() => setBatch(undefined)}><X size={17} /></IconButton>
-                </> : <IconButton label="本机文件批量操作" click={() => startBatch('local')} disabled={!local.length}><ListChecks size={16} /></IconButton>}
-                <button className="icon-button" type="button" aria-label="添加本机文件或文件夹" title="打开" aria-haspopup="menu"
-                  onClick={event => menuAt(event, 'open')}><Plus size={17} /></button>
-                </div>
-              </div>
-              <div id="local-section-files">{!preferences.localCollapsed && (local.length ? local.map(entry => entry.kind === 'directory' ? tree(entry, 'local', false) :
-                <FileTreeRow key={entry.path} entry={entry} depth={0} selected={active?.path === entry.path} menuOpen={treeMenu?.target?.path === entry.path}
-                  checked={batchScope === 'local' ? batch?.has(entry.path) : undefined} onCheck={() => toggleBatch(entry)}
-                  rename={treeRename?.path === entry.path ? treeRename : undefined}
-                  reorderable drag={!busy && !(batch && batchScope === 'local') ? treeDrag : undefined} onRemove={() => removeLocalEntry(entry)}
-                  onDelete={busy ? undefined : () => mutateEntries('trash', [entry])}
-                  onClick={() => batch && batchScope === 'local' ? toggleBatch(entry) : openPath(entry.path, 'local')}
-                  onMenu={(x, y) => {
-                    if (batch && batchScope === 'local') {
-                      if (!batch.has(entry.path)) toggleBatch(entry)
-                      setTreeMenu({ kind: 'batch', target: entry, x, y })
-                    } else setTreeMenu({ kind: 'entry', target: entry, x, y, recent: true })
-                  }} />)
-                : <button className="tree-row subtle" onClick={event => menuAt(event, 'open')}><FileText size={17} /><span>打开本机文件或文件夹…</span></button>)}</div>
-            </section>
-          </div>
-          {batch && <div className="tree-batch-actions" aria-label="批量操作">
-            <small>{chosen.length} 项</small>
-            {batchItems.map(item => <IconButton key={item.label} label={item.label} click={item.run!} disabled={item.disabled || busy}>{item.icon}</IconButton>)}
-          </div>}
-          {release?.update && <button className="tree-row" onClick={() => { setSettingsPage('应用更新'); setSettings(true) }}>
-            <CircleAlert size={16} /><span>可更新至 {release.update.version}</span>
-          </button>}
-          <div className="sidebar-footer-actions">
-            <button className="tree-row sidebar-footer" onClick={() => commandRef.current('preferences')}><Settings2 size={18} /><span>设置</span></button>
-            <IconButton label="收起所有文件夹" disabled={!expandedFolders.size} click={() => run(() => window.desktop.collapseAllFolders())}><Folders size={17} /></IconButton>
-          </div>
-          <PaneResize pane="sidebar" side="left" apply={sidebarWidth => updatePreferences({ sidebarWidth })} />
-        </aside>}
+        {sidebar && <WorkspaceSidebar {...sidebarActions} {...sidebarState}
+          {...{ library, recent, setRecent, revision, viewingJournal, preferences, platform, marks, busy }}
+          modalOpen={!!prompt || searchOpen} activePath={active?.path} availableUpdate={release?.update?.version} />}
         <main className="workspace">
           {active?.conflict && <div className="alert"><CircleAlert size={17} /><span>磁盘上的文件已变化。草稿仍在编辑器中。</span>
             <button onClick={() => setPrompt({ type: 'conflict', path: active.path })}>处理冲突</button>
@@ -1163,6 +928,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
               <button onClick={() => create()}><FilePlus2 size={21} /><span>新建文档</span>{homeHint('new-file')}</button>
               <button onClick={() => create('drawing')}><Shapes size={21} /><span>新建绘图</span>{homeHint('new-drawing')}</button>
               <button onClick={openFile}><FileText size={21} /><span>打开本机文件</span>{homeHint('open-file')}</button>
+              <button onClick={openDirectory}><FolderOpen size={21} /><span>打开文件夹</span><ChevronRight size={16} /></button>
               <button onClick={importWorkbook} disabled={importing || !library}><FolderInput size={21} /><span>{importing ? '正在导入 Xmind…' : '导入 Xmind'}</span>{homeHint('import-xmind')}</button>
             </div>
             <section className="home-recent" aria-labelledby="home-recent-title">
@@ -1197,29 +963,31 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
         <button className="tool-button" onClick={() => requestClose(undefined, true)}>重启并安装</button>
         <IconButton label="忽略更新通知" click={() => setDismissedUpdate(release.update!.version)}><X size={15} /></IconButton>
       </div>}
-    {treeMenu && !settings && <MarkdownMenu key={treeMenu.kind + ':' + (treeMenu.target?.path ?? '')}
-      items={treeItems} close={() => setTreeMenu(undefined)} point={treeMenu} anchor={treeMenu.anchor} nativeStyle />}
-    {searchOpen && <Suspense fallback={null}><SearchDialog documents={sessions.documents} onOpen={openFromSearch} onClose={() => setSearchOpen(false)} /></Suspense>}
-    <dialog ref={modal} onCancel={event => { event.preventDefault(); if (!busy) dismissPrompt() }} onClose={() => setNotice('')}>
+    {searchOpen && <Suspense fallback={null}><SearchDialog documents={sessions.documents} history={documentHistory} onOpen={openFromSearch} onClose={() => setSearchOpen(false)} /></Suspense>}
+    <dialog ref={modal} aria-labelledby={prompt ? 'prompt-heading' : undefined} onCancel={event => { event.preventDefault(); if (!busy) dismissPrompt() }} onClose={() => setNotice('')}>
       {prompt?.type === 'tree-trash' && <div>
-        <h2>移到回收站</h2>
+        <h2 id="prompt-heading">移到回收站</h2>
         <p>{prompt.entries.length === 1 ? '将「' + prompt.entries[0].name + '」移到系统回收站。' : '将选中的 ' + prompt.entries.length + ' 项移到系统回收站。'}</p>
         {notice && <p className="form-error" role="alert">{notice}</p>}
         <footer><button onClick={() => setPrompt(undefined)} disabled={busy}>取消</button>
-          <button className="primary" disabled={busy} onClick={() => mutateEntries('trash', prompt.entries, undefined, !!batch)}>移到回收站</button></footer>
+          <button className="destructive" disabled={busy} onClick={() => mutateEntries('trash', prompt.entries, undefined, !!batch)}>移到回收站</button></footer>
       </div>}
       {prompt?.type === 'close' && <div>
-        <h2>保留更改</h2><p>{prompt.install ? '重启安装前是否保存未保存的文档？' : '还有未保存的文档。关闭前需要保存吗？'}</p>
+        <h2 id="prompt-heading">保留更改</h2><p>{prompt.install ? '重启安装前是否保存未保存的文档？' : '还有未保存的文档。关闭前需要保存吗？'}</p>
+        <ul className="dirty-documents">
+          {sessions.documents.filter(item => item.text !== item.saved && (!prompt.path || item.path === prompt.path)).map(item =>
+            <li key={item.path}><strong>{item.name}</strong><small>{item.path}</small></li>)}
+        </ul>
         {notice && <p className="form-error" role="alert">{notice}</p>}
         <footer><button onClick={dismissPrompt} disabled={busy}>取消</button><button onClick={() => finishClose(prompt.path, prompt.install)} disabled={busy}>舍弃</button>
           <button className="primary" onClick={() => saveAndClose(prompt.path, prompt.install)} disabled={busy}>保存</button></footer>
       </div>}
       {prompt?.type === 'trash' && <div>
-        <h2>移到回收站</h2><p>将「{prompt.session.name}」移到系统回收站。</p>
+        <h2 id="prompt-heading">移到回收站</h2><p>将「{prompt.session.name}」移到系统回收站。</p>
         {prompt.session.text !== prompt.session.saved && <p>当前草稿有未保存的更改。</p>}
         {notice && <p className="form-error" role="alert">{notice}</p>}
         <footer><button onClick={() => setPrompt(undefined)} disabled={busy}>取消</button>
-          <button className="primary" disabled={busy} onClick={() => run(async () => {
+          <button className="destructive" disabled={busy} onClick={() => run(async () => {
             setBusy(true)
             try {
               if (!await sessions.save(prompt.session.path)) { setPrompt(undefined); return }
@@ -1227,11 +995,9 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
               if (!saved) return
               await window.desktop.trash(saved.path, saved.version)
               setRecent(await window.desktop.listRecent())
-              marks.relocate(saved.path)
-              sessions.close(saved.path, true)
+              updateTreePaths([{ source: saved }], false)
               setRevision(value => value + 1)
               setPrompt(undefined)
-              removeMapDocument(saved.path)
             } finally { setBusy(false) }
           })}>移到回收站</button></footer>
       </div>}
@@ -1239,7 +1005,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
         const document = sessions.documents.find(item => item.path === prompt.path)
         if (!document) return null
         return <div>
-          <h2>文件内容冲突</h2>
+          <h2 id="prompt-heading">文件内容冲突</h2>
           <p>「{document.name}」{document.disk === null ? '已从磁盘移除' : '有外部更改'}。请选择要保留的版本。</p>
           {notice && <p className="form-error" role="alert">{notice}</p>}
           <footer>
@@ -1263,9 +1029,11 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
         </div>
       })()}
       {prompt?.type === 'recovery' && <div>
-        <h2>恢复未保存的文档</h2>
+        <h2 id="prompt-heading">恢复未保存的文档</h2>
         {recoveries.map(entry => <div className="recovery-row" key={entry.id}>
-          <span title={entry.path}>{entry.path.split(/[\\/]/).at(-1)}</span>
+          <span title={entry.path}><strong>{entry.path.split(/[\\/]/).at(-1)}</strong>
+            <small>{new Date(entry.updated).toLocaleString()}</small>
+            <small>{entry.path}</small></span>
           <button className="tool-button" disabled={busy} onClick={() => run(async () => {
             setBusy(true)
             try {

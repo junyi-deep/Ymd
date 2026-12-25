@@ -87,9 +87,10 @@ export function GitDiff({ path, text, branch, apply, close, full, setFull, detai
   const historical = useMemo(() => versions?.right && normalize(versions.right.text), [versions?.right])
   const right = rightRef === currentFile ? working : historical
   const canApply = rightRef === currentFile && !!apply
-  const showingLastChange = !!repository?.headVersion && text === repository.headVersion.text &&
+  const matchesHead = useMemo(() => !!repository?.headVersion && text === repository.headVersion.text, [text, repository])
+  const showingLastChange = matchesHead &&
     rightRef === currentFile && leftRef === history?.previous
-  const sameContent = left && right && left.eq(right)
+  const sameContent = useMemo(() => left && right && left.eq(right), [left, right])
   const nav = !error && left && right && !sameContent && navigation?.pair === pair ? navigation : undefined
   const canPrevious = !!nav && (nav.count === 1 || nav.index > 0)
   const canNext = !!nav && (nav.count === 1 || nav.index + 1 < nav.count)
@@ -133,7 +134,7 @@ export function GitDiff({ path, text, branch, apply, close, full, setFull, detai
     const version = (ref: string) => !ref ? Promise.resolve(emptyVersion) : ref === repository.history.head && repository.headVersion
       ? Promise.resolve(repository.headVersion) : window.desktop.gitVersion(path, ref)
     const left = version(leftRef)
-    const right = rightRef === currentFile ? Promise.resolve(undefined) : version(rightRef)
+    const right = rightRef === currentFile ? Promise.resolve(undefined) : rightRef === leftRef ? left : version(rightRef)
     void Promise.all([left, right]).then(([left, right]) => {
       if (active) setLoaded({ pair, left, right })
     }, error => { if (active) setError(gitError(error)) })
@@ -141,7 +142,7 @@ export function GitDiff({ path, text, branch, apply, close, full, setFull, detai
   }, [repository, leftRef, pair, path, rightRef])
 
   return <section className="git-diff" aria-label="Git 差异" onKeyDown={event => {
-    if (event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'F7') { event.preventDefault(); move(event.shiftKey ? -1 : 1) }
     if (event.key === 'F4' && rightRef === currentFile && nav) { event.preventDefault(); jumpToSource() }
     if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close() }

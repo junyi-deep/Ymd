@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { BetweenHorizontalStart, Check, ChevronRight, Code2, Copy, Eye, FileDown, FileText, FolderInput, GitBranch, Info, Keyboard, ListTree, LocateFixed, MoreHorizontal, Pin, Printer, Search, Star, Layers, Trash2 } from 'lucide-react'
 import { MarkdownMenu, type MenuItem } from './MarkdownMenu'
@@ -260,6 +260,8 @@ const live = (path: string, loadRemote: boolean) => ViewPlugin.fromClass(class {
 type StatusKind = 'words' | 'lines' | 'modified'
 type OpenMenu = 'outline-depth' | 'outline-numbering' | 'more' | 'status'
 type Heading = { pos: number; level: number; title: string }
+const modifiedDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+const headingSlug = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/\s/g, '-')
 const outlineNumberings = [
   ['none', '不显示编号'], ['flat', '数字序号'], ['hierarchical', '带层级的数字序号'],
 ] as const
@@ -343,6 +345,7 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
   const depthTrigger = useRef<HTMLButtonElement>(null)
   const refreshHeading = useRef<(() => void) | undefined>(undefined)
   const [headings, setHeadings] = useState<Heading[]>([])
+  const [anchorRequest, setAnchorRequest] = useState<string>()
   const [status, setStatus] = useState<StatusKind>('words')
   const [reading, setReading] = useState(false)
   const [info, setInfo] = useState(false)
@@ -443,7 +446,7 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
         readMode.current.of([EditorState.readOnly.of(reading), EditorView.editable.of(!reading)]), titleMode.current.of(titleExtension),
         EditorView.updateListener.of(update => {
           const { bom, newline } = serialization.current
-          if (update.docChanged) change.current(bom + update.state.doc.toString().replaceAll('\n', newline))
+          if (update.docChanged) change.current(bom + update.state.doc.sliceString(0, undefined, newline))
           if (update.geometryChanged || update.viewportChanged) refreshHeading.current?.()
         }),
       ],
@@ -467,7 +470,7 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
       const { bom, newline } = serialization.current
       position.markdown = { anchor, head, source: sourceMode.current, scroll: editor.scrollSnapshot(),
         top: editor.lineBlockAtHeight(editor.scrollDOM.scrollTop).from,
-        text: bom + editor.state.doc.toString().replaceAll('\n', newline) }
+        text: bom + editor.state.doc.sliceString(0, undefined, newline) }
       unmountScrollbar()
       editor.destroy()
       view.current = null
@@ -543,22 +546,38 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
   const toggleMenu = (value: OpenMenu) => setMenu(current => current === value ? undefined : value)
   const statisticsText = useDeferredValue(text)
   const [characters, setCharacters] = useState<number>()
+  const showCount = status === 'words' || info
   useEffect(() => {
-    if (status !== 'words' && !info) return
-    const idle = window.requestIdleCallback(() => {
+    if (!showCount) return
+    // On long documents, wait for a pause in typing before creating the
+    // sanitized Markdown fragment. An idle callback alone can run per key.
+    let idle: number | undefined
+    const count = () => {
       const words = markdownPlainText(statisticsText)
         .replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, ' $& ')
         .match(/[\p{L}\p{N}]+(?:[.'’_-][\p{L}\p{N}]+)*|[^\u0000-\u007f\s]/gu)?.length ?? 0
       setCharacters(words)
-    }, { timeout: 800 })
-    return () => window.cancelIdleCallback(idle)
-  }, [statisticsText, status, info])
+    }
+    const timer = window.setTimeout(() => {
+      idle = window.requestIdleCallback(count, { timeout: 800 })
+    }, statisticsText.length > 32_768 ? 300 : 0)
+    return () => {
+      window.clearTimeout(timer)
+      if (idle !== undefined) window.cancelIdleCallback(idle)
+    }
+  }, [statisticsText, showCount])
   const lineCount = view.current?.state.doc.lines ?? 1
-  const updateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(modified)
+  const updateTime = useMemo(() => modifiedDate.format(modified), [modified])
   const statusText = status === 'words' ? `${characters ?? '…'} 字` : status === 'lines' ? `${lineCount} 行` : updateTime
+  const goToHeading = useCallback((pos: number) => {
+    const editor = view.current
+    if (!editor || pos > editor.state.doc.length) return
+    editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 16 }) })
+    if (!editor.state.readOnly) editor.focus()
+  }, [])
   useEffect(() => {
     const state = view.current?.state
-    if (!outline.visible || !state) return
+    if (!state || (!outline.visible && anchorRequest === undefined)) return
     let pending: number | undefined
     const update = () => {
       const tree = ensureSyntaxTree(state, state.doc.length, 18)
@@ -568,17 +587,25 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
       }
       const next: Heading[] = []
       tree.iterate({ enter(node) {
-        if (node.name === 'Frontmatter') return false
+        if (node.name === 'Frontmatter' || node.name === 'FencedCode' || node.name === 'CodeBlock' ||
+            node.name === 'Paragraph' || node.name === 'Table' || node.name === 'HTMLBlock') return false
         const match = /^(?:ATX|Setext)Heading([1-6])$/.exec(node.name)
         if (!match) return
-        const title = state.sliceDoc(node.from, node.to).split('\n')[0].replace(/^#{1,6}\s+|\s+#+\s*$/g, '').trim()
+        const title = state.sliceDoc(node.from, Math.min(node.to, state.doc.lineAt(node.from).to)).replace(/^#{1,6}\s+|\s+#+\s*$/g, '').trim()
         if (title) next.push({ pos: node.from, level: Number(match[1]), title })
+        return false
       } })
-      setHeadings(next)
+      if (outline.visible) setHeadings(previous => previous.length === next.length && previous.every((heading, index) =>
+        heading.pos === next[index].pos && heading.level === next[index].level && heading.title === next[index].title) ? previous : next)
+      if (anchorRequest !== undefined) {
+        const heading = next.find(item => headingSlug(item.title) === anchorRequest)
+        if (heading) goToHeading(heading.pos)
+        setAnchorRequest(undefined)
+      }
     }
-    pending = window.setTimeout(update, 66)
+    pending = window.setTimeout(update, anchorRequest === undefined ? 66 : 0)
     return () => window.clearTimeout(pending)
-  }, [text, outline.visible])
+  }, [text, outline.visible, anchorRequest, goToHeading])
   const numberedHeadings = useMemo(() => {
     const ancestors: { level: number; ordinal: number; children: number; pos: number }[] = []
     let roots = 0
@@ -606,6 +633,16 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
   const currentHeading = numberedHeadings.find(item => item.pos === activeHeading)
   const visibleActiveHeading = currentHeading && [activeHeading, ...currentHeading.lineage.toReversed()]
     .find(pos => displayedHeadings.some(item => item.pos === pos))
+  const headingRows = useMemo(() => !outline.visible ? null : displayedHeadings.map(heading => <div key={heading.pos} className="outline-heading-row"
+    data-current={heading.pos === visibleActiveHeading} style={{ paddingInlineStart: heading.depth * 10 }}>
+    {heading.branch ? <button type="button" className="outline-heading-toggle" aria-expanded={heading.expanded}
+      aria-label={(heading.expanded ? '折叠 ' : '展开 ') + heading.title} onClick={() =>
+        setExpandedHeadings(current => new Map(current).set(heading.id, !heading.expanded))}><ChevronRight size={13} /></button>
+      : <span className="outline-heading-toggle" />}
+    <button type="button" className="outline-heading-link" aria-current={heading.pos === visibleActiveHeading ? 'location' : undefined}
+      title={heading.title} onClick={() => goToHeading(heading.pos)}>{heading.number && <span className="outline-heading-number">{heading.number}</span>}
+      <span className="outline-heading-title">{heading.title}</span></button>
+  </div>), [outline.visible, displayedHeadings, visibleActiveHeading, goToHeading])
   useEffect(() => {
     const editor = view.current
     if (!outline.visible || !editor) return
@@ -700,13 +737,6 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
     ['words', '字数'], ['lines', '行数'], ['modified', '更新时间'],
   ] as const).map(([value, label]) => ({ label, selected: status === value, run: () => setStatus(value) }))
 
-  function goToHeading(pos: number) {
-    const editor = view.current
-    if (!editor || pos > editor.state.doc.length) return
-    editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 16 }) })
-    if (!reading) editor.focus()
-  }
-
   function openContextMenu(editor: EditorView, x: number, y: number, items: MenuItem[]) {
     const mapping: (() => void)[] = []
     const serialize = (items: MenuItem[]): ContextMenuItem[] => items.map(item => {
@@ -758,16 +788,7 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
               setOutlineDepth(path, value)
             }} />
         </div>}
-        <nav ref={headingsNav} aria-label="文档标题">{displayedHeadings.map(heading => <div key={heading.pos} className="outline-heading-row"
-          data-current={heading.pos === visibleActiveHeading} style={{ paddingInlineStart: heading.depth * 10 }}>
-          {heading.branch ? <button type="button" className="outline-heading-toggle" aria-expanded={heading.expanded}
-            aria-label={(heading.expanded ? '折叠 ' : '展开 ') + heading.title} onClick={() =>
-              setExpandedHeadings(current => new Map(current).set(heading.id, !heading.expanded))}><ChevronRight size={13} /></button>
-            : <span className="outline-heading-toggle" />}
-          <button type="button" className="outline-heading-link" aria-current={heading.pos === visibleActiveHeading ? 'location' : undefined}
-            title={heading.title} onClick={() => goToHeading(heading.pos)}>{heading.number && <span className="outline-heading-number">{heading.number}</span>}
-            <span className="outline-heading-title">{heading.title}</span></button>
-        </div>)}</nav>
+        <nav ref={headingsNav} aria-label="文档标题">{headingRows}</nav>
         {!headings.length && <p>还没有标题</p>}
         <PaneResize pane="outline" side={outline.position} apply={width => updateOutline({ width })} />
       </aside>}
@@ -792,8 +813,9 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
           if (href.startsWith('#')) {
             let slug: string
             try { slug = decodeURIComponent(href.slice(1)) } catch { return }
-            const heading = headings.find(item => item.title.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/\s/g, '-') === slug)
-            if (heading) goToHeading(heading.pos)
+            // Resolve against the current document even when the outline
+            // has never been opened, or is still waiting for a parse.
+            setAnchorRequest(slug.toLowerCase().replace(/\s/g, '-'))
           } else followLink(href)
         }} onDoubleClick={event => {
           const editor = view.current

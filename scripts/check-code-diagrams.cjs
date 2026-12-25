@@ -118,7 +118,14 @@ async function check(window) {
   })()`)
   await click('.md-code-edit-header button[aria-label="复制代码"]')
   await wait("Boolean(document.querySelector('.md-code-edit-header [aria-label=\"已复制代码\"]'))", 'Copy resolves')
-  assert.equal(await clipboard.readText(), editableCode)
+  // Chromium can resolve writeText before the system pasteboard exposes it
+  // to a read from the main process. Require the exact new text within 1 s.
+  let copied = false
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (await clipboard.readText() === editableCode) { copied = true; break }
+    await delay(25)
+  }
+  assert.ok(copied, 'The system clipboard must contain the edited code')
   const picker = selector('.md-code-edit-header input[aria-label="代码语言"]')
   await evaluate(`(() => {
     const input = ${picker}
