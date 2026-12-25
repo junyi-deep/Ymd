@@ -9,7 +9,7 @@ const path = require('node:path')
 const { performance } = require('node:perf_hooks')
 
 const started = performance.now()
-const profile = realpathSync(process.env.YMD_OPEN_CHECK_PROFILE || mkdtempSync(path.join(os.tmpdir(), 'ymd-file-opening-')))
+const profile = realpathSync.native(process.env.YMD_OPEN_CHECK_PROFILE || mkdtempSync(path.join(os.tmpdir(), 'ymd-file-opening-')))
 const outside = path.join(profile, 'Outside project')
 const cold = path.join(outside, '启动文档.MD')
 const warm = path.join(outside, 'Warm document.md')
@@ -97,7 +97,11 @@ async function check(window) {
     input.blur()
   })()`)
   await wait(`${query('.document-name')}?.textContent === 'Renamed.md'`, 'Blur renames the active local document')
-  const file = JSON.stringify(renamed)
+  // Windows TEMP may use a short alias. Exercise the exact path granted to
+  // the renderer after renaming, and verify it against the real file.
+  const entry = await evaluate("window.desktop.listRecent().then(items => items.find(item => item.name === 'Renamed.md'))")
+  assert.equal(entry?.path, await fs.realpath(renamed))
+  const file = JSON.stringify(entry.path)
   const version = await evaluate(`window.desktop.readDocumentState(${file}).then(item => item.version)`)
   assert.equal(await evaluate(`window.desktop.readDocumentState(${file}, ${JSON.stringify(version)})`), 'unchanged')
   const changes = await evaluate(`window.desktop.mutateTree({ operation: 'copy', entries: [
