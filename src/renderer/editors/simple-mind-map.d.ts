@@ -86,6 +86,7 @@ declare module 'simple-mind-map' {
   export default class MindMap {
     static extendNodeDataNoStylePropList(fields: string[]): void
     static usePlugin(plugin: unknown): typeof MindMap
+    addPlugin(plugin: unknown): void
     command: { originAddHistory(): void; pause(): void; recovery(): void }
     nodeInnerPrefixList: {
       name: string

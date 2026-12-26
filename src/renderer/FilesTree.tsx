@@ -185,7 +185,7 @@ export function FilesTree({ directory, active, menuPath, revision, depth = 0, ex
     {open && (error ? <p className="tree-empty" role="alert">无法读取目录 <button onClick={() => setRetry(value => value + 1)}>重试</button></p> :
       !visible ? <p className="tree-empty">正在读取…</p> : !visible.length ? (
         <p className="tree-empty" style={{ marginInlineStart: expanded ? 9 : 26 }}>{expanded ? '还没有文档' : '空文件夹'}</p>
-      ) : renderEntries(visible, [active, menuPath, rename?.path], entry => {
+      ) : renderTreePages(visible, expandedPaths, [active, menuPath, rename?.path], entry => {
         const level = expanded ? depth : depth + 1
         return entry.kind === 'directory'
           ? <FilesTree key={entry.path} directory={entry} depth={level}
@@ -201,28 +201,29 @@ export function FilesTree({ directory, active, menuPath, revision, depth = 0, ex
   </>
 }
 
-// Only consecutive file rows have fixed height. Keep directories mounted so
-// expanding a nested branch never invalidates the offsets of its neighbours.
+// Closed folders have the same height as files. Keep a page's identity
+// through expansion so focus and drag state survive the switch to natural
+// height, and never detach a branch containing expanded descendants.
 const pageSize = 32
-function renderEntries(entries: Entry[], retained: (string | undefined)[], render: (entry: Entry) => ReactNode) {
+export function renderTreePages(entries: Entry[], expandedPaths: ReadonlySet<string>,
+  retained: (string | undefined)[], render: (entry: Entry) => ReactNode) {
   if (entries.length < pageSize * 4) return entries.map(render)
-  const children: ReactNode[] = []
-  for (let start = 0; start < entries.length;) {
-    if (entries[start].kind === 'directory') {
-      children.push(render(entries[start++]))
-      continue
-    }
-    let end = start + 1
-    while (end < entries.length && end < start + pageSize && entries[end].kind !== 'directory') end++
-    const page = entries.slice(start, end)
-    children.push(<FilePage key={'page:' + start} entries={page} render={render}
-      retained={start === 0 || end === entries.length || page.some(item => retained.includes(item.path))} />)
-    start = end
+  const pages: ReactNode[] = []
+  for (let start = 0; start < entries.length; start += pageSize) {
+    const page = entries.slice(start, start + pageSize)
+    const expanded = page.some(item => item.kind === 'directory' && expandedPaths.has(item.path))
+    const keep = !start || start + pageSize >= entries.length || page.some(item => retained.includes(item.path))
+    pages.push(<TreePage key={start} entries={page} render={render} expanded={expanded} retained={keep} />)
   }
-  return children
+  return pages
 }
 
-function FilePage({ entries, render, retained }: { entries: Entry[]; render: (entry: Entry) => ReactNode; retained: boolean }) {
+function TreePage({ entries, render, retained, expanded }: {
+  entries: Entry[]
+  render: (entry: Entry) => ReactNode
+  retained: boolean
+  expanded: boolean
+}) {
   const root = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
   const [focused, setFocused] = useState(false)
@@ -235,9 +236,9 @@ function FilePage({ entries, render, retained }: { entries: Entry[]; render: (en
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  return <div className="tree-page" ref={root} style={{ height: 'calc(var(--file-row-height) * ' + entries.length + ')' }}
+  return <div className="tree-page" ref={root} style={expanded ? undefined : { height: 'calc(var(--file-row-height) * ' + entries.length + ')' }}
     onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}
     onDragStart={() => setDragging(true)} onDragEnd={() => setDragging(false)}>
-    {(near || retained || focused || dragging) && entries.map(render)}
+    {(near || expanded || retained || focused || dragging) && entries.map(render)}
   </div>
 }

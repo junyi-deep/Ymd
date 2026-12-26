@@ -1,10 +1,12 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { BetweenHorizontalStart, Check, ChevronRight, Code2, Copy, Eye, FileDown, FileText, FolderInput, GitBranch, Info, Keyboard, ListTree, LocateFixed, MoreHorizontal, Pin, Printer, Search, Star, Layers, Trash2 } from 'lucide-react'
+import { BetweenHorizontalStart, Check, Code2, Copy, Eye, FileDown, FileText, FolderInput, GitBranch, Info, Keyboard, ListTree, LocateFixed, MoreHorizontal, Pin, Printer, Search, Star, Layers, Trash2 } from 'lucide-react'
+import { MarkdownHeadings } from './MarkdownHeadings'
 import { MarkdownMenu, type MenuItem } from './MarkdownMenu'
 import { contextItems, insertMermaid, insertPlantUml, tabInList, typographyKeys } from './markdownCommands'
 import { markdownDestination, safeMarkdownHref } from './markdownLinks'
-import { markdownPlainText } from './markdownHtml'
+import { wordCount } from './wordCount'
+import { markdownHtmlFragment, markdownPlainText } from './markdownHtml'
 import { chooseMarkdownImages, editImageReference, imageContextItems, isImageNode, MarkdownImage, markdownImageIntake, readImageReference, type ImageResizeRequest } from './markdownImages'
 import { MediaViewer } from './MediaViewer'
 import { mediaPreviewEvent, type MediaPreview } from './mediaPreview'
@@ -104,8 +106,6 @@ function liveMarkdown(view: EditorView, path: string, loadRemote: boolean,
         if (note) ranges.push(Decoration.replace({ widget: new FootnoteReference(note) }).range(from, to))
         return false
       }
-      const parent = node.node.parent
-      const sourceLine = state.doc.lineAt(from)
       const heading = /^(?:ATX|Setext)Heading([1-6])$/.exec(name)
       const css = inlineStyles[name]
       if (css) mark(from, to, css)
@@ -117,12 +117,14 @@ function liveMarkdown(view: EditorView, path: string, loadRemote: boolean,
         else if (!highlight && numberOpening.test(opening)) mark(from, to, 'ymd-outline-number')
       }
       if (heading) {
+        const sourceLine = state.doc.lineAt(from)
         line(sourceLine.from, 'md-heading md-h' + heading[1])
         // CodeMirror samples short, plain-text lines to estimate its offscreen height.
         mark(sourceLine.from, sourceLine.to, 'md-heading-text')
       }
-      if (name === 'QuoteMark') line(sourceLine.from, 'md-quote')
+      if (name === 'QuoteMark') line(state.doc.lineAt(from).from, 'md-quote')
       if (name === 'FencedCode' || name === 'Table') {
+        const sourceLine = state.doc.lineAt(from)
         const last = state.doc.lineAt(to).number
         const firstVisible = state.doc.lineAt(viewport.from).number
         const lastVisible = state.doc.lineAt(viewport.to).number
@@ -131,18 +133,20 @@ function liveMarkdown(view: EditorView, path: string, loadRemote: boolean,
           line(styled.from, name === 'Table' ? 'md-table' : 'md-code-block')
           if (name === 'FencedCode') mark(styled.from, styled.to, 'md-code-text')
         }
+        if (name === 'FencedCode') return false
       }
       if (name === 'HorizontalRule' && !activeLine(from)) {
-        line(sourceLine.from, 'md-rule')
+        line(state.doc.lineAt(from).from, 'md-rule')
         hide(from, to)
       }
-      if (name === 'ListMark' && parent?.parent?.name === 'BulletList' && !activeLine(from)) {
+      if (name === 'ListMark' && node.node.parent?.parent?.name === 'BulletList' && !activeLine(from)) {
         ranges.push(Decoration.replace({ widget: new Bullet() }).range(from, to))
       }
       if (name === 'TaskMarker' && !activeLine(from)) {
         ranges.push(Decoration.replace({ widget: new TaskBox(from, /x/i.test(state.sliceDoc(from, to)), state.readOnly) }).range(from, to))
       }
       if (isImageNode(name)) {
+        const sourceLine = state.doc.lineAt(from)
         const editing = preview.focused && visible(from, to)
         const reference = !editing && sourceLine.to >= to ? readImageReference(state, node.node) : undefined
         if (reference) {
@@ -169,7 +173,9 @@ function liveMarkdown(view: EditorView, path: string, loadRemote: boolean,
             attributes: { href, title: destination.title || href, draggable: 'false' } }).range(labelFrom, labelTo))
         }
       }
-      if (markers.has(name) && parent && parent.name !== 'FencedCode') {
+      if (markers.has(name)) {
+        const parent = node.node.parent
+        if (!parent || parent.name === 'FencedCode') return
         const inline = ['StrongEmphasis', 'Emphasis', 'Strikethrough', 'InlineCode', 'Highlight', 'Underline', 'TextColor', 'HighlightColor'].includes(parent.name)
         if (inline ? visible(parent.from, parent.to) : activeLine(from)) return
         const end = name === 'HeaderMark' || name === 'QuoteMark'
@@ -549,21 +555,39 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
   const showCount = status === 'words' || info
   useEffect(() => {
     if (!showCount) return
-    // On long documents, wait for a pause in typing before creating the
-    // sanitized Markdown fragment. An idle callback alone can run per key.
+    const large = statisticsText.length > 32_768
     let idle: number | undefined
+    let worker: Worker | undefined
+    const release = () => {
+      if (!worker) return
+      worker.onmessage = worker.onerror = worker.onmessageerror = null
+      worker.terminate()
+      worker = undefined
+    }
+    const countInDocument = () => {
+      release()
+      setCharacters(wordCount(markdownPlainText(statisticsText)))
+    }
     const count = () => {
-      const words = markdownPlainText(statisticsText)
-        .replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, ' $& ')
-        .match(/[\p{L}\p{N}]+(?:[.'’_-][\p{L}\p{N}]+)*|[^\u0000-\u007f\s]/gu)?.length ?? 0
-      setCharacters(words)
+      if (!large) return countInDocument()
+      try {
+        worker = new Worker(new URL('./wordCountWorker.ts', import.meta.url), { type: 'module' })
+        worker.onmessage = (event: MessageEvent<number | string>) => {
+          release()
+          const result = event.data
+          setCharacters(typeof result === 'number' ? result : wordCount(markdownHtmlFragment(result).textContent ?? ''))
+        }
+        worker.onerror = worker.onmessageerror = countInDocument
+        worker.postMessage(statisticsText)
+      } catch { countInDocument() }
     }
     const timer = window.setTimeout(() => {
       idle = window.requestIdleCallback(count, { timeout: 800 })
-    }, statisticsText.length > 32_768 ? 300 : 0)
+    }, large ? 300 : 0)
     return () => {
       window.clearTimeout(timer)
       if (idle !== undefined) window.cancelIdleCallback(idle)
+      release()
     }
   }, [statisticsText, showCount])
   const lineCount = view.current?.state.doc.lines ?? 1
@@ -630,19 +654,11 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
       return visible ? [{ ...heading, expanded }] : []
     })
   }, [numberedHeadings, expandedHeadings, outlineDepth])
-  const currentHeading = numberedHeadings.find(item => item.pos === activeHeading)
-  const visibleActiveHeading = currentHeading && [activeHeading, ...currentHeading.lineage.toReversed()]
-    .find(pos => displayedHeadings.some(item => item.pos === pos))
-  const headingRows = useMemo(() => !outline.visible ? null : displayedHeadings.map(heading => <div key={heading.pos} className="outline-heading-row"
-    data-current={heading.pos === visibleActiveHeading} style={{ paddingInlineStart: heading.depth * 10 }}>
-    {heading.branch ? <button type="button" className="outline-heading-toggle" aria-expanded={heading.expanded}
-      aria-label={(heading.expanded ? '折叠 ' : '展开 ') + heading.title} onClick={() =>
-        setExpandedHeadings(current => new Map(current).set(heading.id, !heading.expanded))}><ChevronRight size={13} /></button>
-      : <span className="outline-heading-toggle" />}
-    <button type="button" className="outline-heading-link" aria-current={heading.pos === visibleActiveHeading ? 'location' : undefined}
-      title={heading.title} onClick={() => goToHeading(heading.pos)}>{heading.number && <span className="outline-heading-number">{heading.number}</span>}
-      <span className="outline-heading-title">{heading.title}</span></button>
-  </div>), [outline.visible, displayedHeadings, visibleActiveHeading, goToHeading])
+  const visibleActiveHeading = useMemo(() => {
+    const current = numberedHeadings.find(item => item.pos === activeHeading)
+    return current && [activeHeading, ...current.lineage.toReversed()]
+      .find(pos => displayedHeadings.some(item => item.pos === pos))
+  }, [activeHeading, numberedHeadings, displayedHeadings])
   useEffect(() => {
     const editor = view.current
     if (!outline.visible || !editor) return
@@ -788,7 +804,8 @@ export function MarkdownEditor({ text, name, path, modified, platform, remoteIma
               setOutlineDepth(path, value)
             }} />
         </div>}
-        <nav ref={headingsNav} aria-label="文档标题">{headingRows}</nav>
+        <nav ref={headingsNav} aria-label="文档标题"><MarkdownHeadings items={displayedHeadings}
+          current={visibleActiveHeading} jump={goToHeading} expand={setExpandedHeadings} /></nav>
         {!headings.length && <p>还没有标题</p>}
         <PaneResize pane="outline" side={outline.position} apply={width => updateOutline({ width })} />
       </aside>}

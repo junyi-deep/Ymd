@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { BetweenHorizontalStart, ChevronRight, Plus } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { DocumentViewPosition } from './viewPosition'
@@ -30,6 +30,16 @@ const plainBranches = (nodes: Block[], indent = ''): string[] => nodes.flatMap(n
   ...withoutTrailingBreak(markdownPlainText(node.text)).split('\n').map(line => indent + line),
   ...plainBranches(node.children, indent + '\t'),
 ])
+
+type RowRenderer = (node: Block, number?: string) => ReactElement
+
+// Text edits preserve sibling identity. Keep their DOM, selection and previews
+// intact while the edited block and its ancestors update.
+const OutlineRow = memo(function OutlineRow({ node, number, render }: {
+  node: Block; number?: string; render: RowRenderer
+}) {
+  return render(node, number)
+})
 
 export function OutlineEditor({ text, name, path, platform, remoteImages, sessions, width, setWidth, remainderVisible, setRemainderVisible, followLink, onChange, position, filenameTitle, find, findHost, codeOptions, editRemainderLine, embedded = false }: {
   position: DocumentViewPosition
@@ -698,118 +708,129 @@ export function OutlineEditor({ text, name, path, platform, remoteImages, sessio
     if (!after) root.current?.focus({ preventScroll: true })
   }
 
-  function render(nodes: Block[]) {
+  // Row handlers need the current tree for range selection, drag and undo,
+  // even when an unrelated edit did not rerender this row.
+  const handlers = { dropTarget, change, collapse, select, setBranch, selectedTextMenu, cursorTo, insertAfterCodeBlock, remove, structure, type, preview }
+  const events = useRef(handlers)
+  useLayoutEffect(() => { events.current = handlers })
+
+  const renderRow: RowRenderer = useCallback((node: Block, number?: string) => {
+    const closed = collapsed.has(node.id)
+    const code = outlineCode(node.text)
+    const override = code ? codeDisplay.get(node.id) : undefined
+    const display = override ? { ...codeOptions, ...override } : codeOptions
+    const match = fileSearch.match?.key === node.id ? fileSearch.match : undefined
+    return <li key={node.id} data-outline-block={node.id}>
+      <div className="outline-row" data-selected={selectedSet.has(node.id)}
+        data-drop={drop?.id === node.id ? drop.position : undefined}
+        onDragOver={event => {
+          const target = events.current.dropTarget(event, node.id)
+          if (!target) { setDrop(undefined); return }
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+          if (drop?.id !== target.id || drop.position !== target.position) setDrop(target)
+        }}
+        onDragLeave={event => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDrop(undefined)
+        }}
+        onDrop={event => {
+          const target = events.current.dropTarget(event, node.id)
+          const ids = drag.current
+          drag.current = undefined
+          setDrop(undefined)
+          if (!target || !ids) return
+          event.preventDefault()
+          if (events.current.change(next => moveBranches(next, ids, target), { selection: [...ids] }) && target.position === 'child') events.current.collapse(target.id, false)
+        }}>
+        <span className="outline-controls">
+          {node.children.length > 0 && <button className="outline-toggle" aria-label={closed ? '展开子块' : '折叠子块'}
+            aria-expanded={!closed} onClick={() => events.current.collapse(node.id, !closed)}><ChevronRight size={13} /></button>}
+          <button className="outline-bullet" type="button" data-closed={closed} data-number={number}
+            aria-label={'聚焦块 ' + blockTitle(node)}
+            draggable={node.id !== scope} onClick={event => {
+              if (event.shiftKey || event.metaKey || event.ctrlKey) events.current.select(node.id, event.shiftKey, !event.shiftKey)
+              else events.current.setBranch(node.id)
+            }} onContextMenu={event => {
+              if (selectedSet.has(node.id) && selectedSet.size > 1) { events.current.selectedTextMenu(event, node); return }
+              event.preventDefault()
+              if (!selectedSet.has(node.id)) events.current.select(node.id)
+              setMenu({ id: node.id, x: event.clientX, y: event.clientY })
+            }} onDragStart={event => {
+              const ids = selectedSet.has(node.id) ? selectedSet : new Set([node.id])
+              if (scope && ids.has(scope)) { event.preventDefault(); return }
+              drag.current = ids
+              event.dataTransfer.setData('text/plain', writeBranches(selectedBranches(session.blocks, ids)))
+              event.dataTransfer.effectAllowed = 'move'
+            }} onDragEnd={() => { drag.current = undefined; setDrop(undefined) }}><span /></button>
+        </span>
+        {code && !match ? <OutlineCodeCard fence={code} raw={node.text} editing={editing === node.id} options={display}
+          toggleDisplay={option => setCodeDisplay(current => new Map(current).set(node.id, { ...current.get(node.id), [option]: !display[option] }))}
+          request={focus.current?.id === node.id ? focus.current : undefined}
+          clearRequest={() => { if (focus.current?.id === node.id) focus.current = undefined }}
+          start={offset => events.current.cursorTo(cursor(node.id, offset))}
+          insertSibling={() => events.current.insertAfterCodeBlock(node)}
+          stop={() => {
+            typing.current = undefined
+            setEditing(current => current === node.id ? undefined : current)
+          }}
+          rememberCaret={(from, to) => { codeCaret.current = cursor(node.id, from, to) }}
+          remove={() => {
+            if (!node.children.length) { events.current.remove([node.id]); return }
+            const next = editBlockText(session.blocks, node.id, '')
+            if (next) events.current.change(next, { after: cursor(node.id, 0) })
+          }}
+          change={(value, previous, previousEnd, next, continuous) => {
+            const replaced = editBlockText(session.blocks, node.id, value)
+            if (!replaced) return
+            const now = performance.now()
+            const group = typing.current
+            events.current.change(replaced, { before: cursor(node.id, previous, previousEnd), keepGroup: true,
+              coalesce: continuous && previous === previousEnd && group?.id === node.id && group.type === 'code' &&
+                group.end === previous && now - group.time < 750 })
+            typing.current = continuous ? { id: node.id, type: 'code', time: now, end: next } : undefined
+          }} />
+          : editing === node.id ? <textarea aria-label="块内容" data-block={node.id} rows={Math.max(1, node.text.split('\n').length)} value={node.text}
+              ref={element => { if (element) inputs.current.set(node.id, element); else inputs.current.delete(node.id) }}
+              onBlur={() => { typing.current = undefined; setEditing(current => current === node.id ? undefined : current) }}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                if (/^(?:Arrow|Home|End|Page)/.test(event.key)) typing.current = undefined
+                events.current.structure(event, node)
+              }}
+              onPointerDown={() => { typing.current = undefined }}
+              onContextMenu={event => events.current.selectedTextMenu(event, node)}
+              onCompositionStart={event => {
+                typing.current = undefined
+                composition.current = { id: node.id, before: cursor(node.id, event.currentTarget.selectionStart, event.currentTarget.selectionEnd), recorded: false }
+              }}
+              onCompositionEnd={() => { composition.current = undefined }}
+              onChange={event => events.current.type(event, node)} />
+          : <div className="outline-markdown outline-preview" role="button" tabIndex={0} aria-label={'编辑块 ' + blockTitle(node)}
+              onMouseDown={event => { if (event.shiftKey || event.metaKey || event.ctrlKey) event.preventDefault() }}
+              onClick={event => events.current.preview(event, node)} onContextMenu={event => events.current.selectedTextMenu(event, node)} onKeyDown={event => {
+                if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault()
+                  events.current.cursorTo(cursor(node.id, 0))
+                }
+              }}><OutlineMarkdown block text={node.text} {...{ path, remoteImages, links, match }} /></div>}
+      </div>
+      {node.children.length > 0 && !closed && <div className="outline-children">
+        <button className="outline-guide" tabIndex={-1} aria-label="折叠此分支" onClick={() => events.current.collapse(node.id, true)} />
+        {render(node.children)}
+      </div>}
+    </li>
+  }, [collapsed, codeDisplay, codeOptions, drop, editing, fileSearch.match, links, path, remoteImages, scope, selected, session])
+
+  function render(nodes: Block[]): ReactElement {
     const numbers = orderedMarkers(nodes)
     return <ul>{nodes.map((node, index) => {
       const ordinal = numbers[index]
-      const closed = collapsed.has(node.id)
-      const code = outlineCode(node.text)
-      const override = code ? codeDisplay.get(node.id) : undefined
-      const display = override ? { ...codeOptions, ...override } : codeOptions
-      const match = fileSearch.match?.key === node.id ? fileSearch.match : undefined
-      return <li key={node.id} data-outline-block={node.id}>
-        <div className="outline-row" data-selected={selectedSet.has(node.id)}
-          data-drop={drop?.id === node.id ? drop.position : undefined}
-          onDragOver={event => {
-            const target = dropTarget(event, node.id)
-            if (!target) { setDrop(undefined); return }
-            event.preventDefault()
-            event.dataTransfer.dropEffect = 'move'
-            if (drop?.id !== target.id || drop.position !== target.position) setDrop(target)
-          }}
-          onDragLeave={event => {
-            if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDrop(undefined)
-          }}
-          onDrop={event => {
-            const target = dropTarget(event, node.id)
-            const ids = drag.current
-            drag.current = undefined
-            setDrop(undefined)
-            if (!target || !ids) return
-            event.preventDefault()
-            if (change(next => moveBranches(next, ids, target), { selection: [...ids] }) && target.position === 'child') collapse(target.id, false)
-          }}>
-          <span className="outline-controls">
-            {node.children.length > 0 && <button className="outline-toggle" aria-label={closed ? '展开子块' : '折叠子块'}
-              aria-expanded={!closed} onClick={() => collapse(node.id, !closed)}><ChevronRight size={13} /></button>}
-            <button className="outline-bullet" type="button" data-closed={closed} data-number={ordinal ? `${ordinal.number}${ordinal.delimiter}` : undefined}
-              aria-label={'聚焦块 ' + blockTitle(node)}
-              draggable={node.id !== scope} onClick={event => {
-                if (event.shiftKey || event.metaKey || event.ctrlKey) select(node.id, event.shiftKey, !event.shiftKey)
-                else setBranch(node.id)
-              }} onContextMenu={event => {
-                if (selectedSet.has(node.id) && selectedSet.size > 1) { selectedTextMenu(event, node); return }
-                event.preventDefault()
-                if (!selectedSet.has(node.id)) select(node.id)
-                setMenu({ id: node.id, x: event.clientX, y: event.clientY })
-              }} onDragStart={event => {
-                const ids = selectedSet.has(node.id) ? selectedSet : new Set([node.id])
-                if (scope && ids.has(scope)) { event.preventDefault(); return }
-                drag.current = ids
-                event.dataTransfer.setData('text/plain', writeBranches(selectedBranches(blocks, ids)))
-                event.dataTransfer.effectAllowed = 'move'
-              }} onDragEnd={() => { drag.current = undefined; setDrop(undefined) }}><span /></button>
-          </span>
-          {code && !match ? <OutlineCodeCard fence={code} raw={node.text} editing={editing === node.id} options={display}
-            toggleDisplay={option => setCodeDisplay(current => new Map(current).set(node.id, { ...current.get(node.id), [option]: !display[option] }))}
-            request={focus.current?.id === node.id ? focus.current : undefined}
-            clearRequest={() => { if (focus.current?.id === node.id) focus.current = undefined }}
-            start={offset => cursorTo(cursor(node.id, offset))}
-            insertSibling={() => insertAfterCodeBlock(node)}
-            stop={() => {
-              typing.current = undefined
-              setEditing(current => current === node.id ? undefined : current)
-            }}
-            rememberCaret={(from, to) => { codeCaret.current = cursor(node.id, from, to) }}
-            remove={() => {
-              if (!node.children.length) { remove([node.id]); return }
-              const next = editBlockText(session.blocks, node.id, '')
-              if (next) change(next, { after: cursor(node.id, 0) })
-            }}
-            change={(value, previous, previousEnd, next, continuous) => {
-              const replaced = editBlockText(session.blocks, node.id, value)
-              if (!replaced) return
-              const now = performance.now()
-              const group = typing.current
-              change(replaced, { before: cursor(node.id, previous, previousEnd), keepGroup: true,
-                coalesce: continuous && previous === previousEnd && group?.id === node.id && group.type === 'code' &&
-                  group.end === previous && now - group.time < 750 })
-              typing.current = continuous ? { id: node.id, type: 'code', time: now, end: next } : undefined
-            }} />
-            : editing === node.id ? <textarea aria-label="块内容" data-block={node.id} rows={Math.max(1, node.text.split('\n').length)} value={node.text}
-                ref={element => { if (element) inputs.current.set(node.id, element); else inputs.current.delete(node.id) }}
-                onBlur={() => { typing.current = undefined; setEditing(current => current === node.id ? undefined : current) }}
-                onKeyDown={event => {
-                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                  if (/^(?:Arrow|Home|End|Page)/.test(event.key)) typing.current = undefined
-                  structure(event, node)
-                }}
-                onPointerDown={() => { typing.current = undefined }}
-                onContextMenu={event => selectedTextMenu(event, node)}
-                onCompositionStart={event => {
-                  typing.current = undefined
-                  composition.current = { id: node.id, before: cursor(node.id, event.currentTarget.selectionStart, event.currentTarget.selectionEnd), recorded: false }
-                }}
-                onCompositionEnd={() => { composition.current = undefined }}
-                onChange={event => type(event, node)} />
-            : <div className="outline-markdown outline-preview" role="button" tabIndex={0} aria-label={'编辑块 ' + blockTitle(node)}
-                onMouseDown={event => { if (event.shiftKey || event.metaKey || event.ctrlKey) event.preventDefault() }}
-                onClick={event => preview(event, node)} onContextMenu={event => selectedTextMenu(event, node)} onKeyDown={event => {
-                  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-                    event.preventDefault()
-                    cursorTo(cursor(node.id, 0))
-                  }
-                }}><OutlineMarkdown block text={node.text} {...{ path, remoteImages, links, match }} /></div>}
-        </div>
-        {node.children.length > 0 && !closed && <div className="outline-children">
-          <button className="outline-guide" tabIndex={-1} aria-label="折叠此分支" onClick={() => collapse(node.id, true)} />
-          {render(node.children)}
-        </div>}
-      </li>
+      return <OutlineRow key={node.id} node={node} render={renderRow}
+        number={ordinal ? String(ordinal.number) + ordinal.delimiter : undefined} />
     })}</ul>
   }
 
-  const remainder = !focused && projectionRemainder(session.projection)
+  const remainder = useMemo(() => !focused && projectionRemainder(session.projection), [focused, session.projection])
   const remainderMatch = fileSearch.match?.key === 'before' || fileSearch.match?.key === 'after' ? fileSearch.match : undefined
   return <div ref={root} className="outline-editor" data-width={width} tabIndex={-1} onKeyDown={handleKeys}
     onMouseUp={event => {

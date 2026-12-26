@@ -28,7 +28,7 @@ function trustedUrl(value: string) {
 }
 
 export class UpdateNetwork {
-  private readonly connection = session.fromPartition('ymd-update', { cache: false })
+  private connection?: Electron.Session
   private proxy: ProxySettings = { ...defaultUpdateProxy }
   private configured = false
   private users = 0
@@ -86,16 +86,17 @@ export class UpdateNetwork {
     if (this.saving) throw new Error('正在保存更新代理。')
     this.users++
     try {
+      const connection = this.connection ??= session.fromPartition('ymd-update', { cache: false })
       const proxy = this.proxy.mode === 'http' ? proxyUrl(this.proxy.address) : undefined
       if (!this.configured) {
-        await this.connection.setProxy(proxy ? { mode: 'fixed_servers', proxyRules: proxy.origin } :
+        await connection.setProxy(proxy ? { mode: 'fixed_servers', proxyRules: proxy.origin } :
           { mode: this.proxy.mode === 'direct' ? 'direct' : 'system' })
-        await this.connection.closeAllConnections()
-        await this.connection.clearAuthCache()
+        await connection.closeAllConnections()
+        await connection.clearAuthCache()
         this.configured = true
       }
       return await new Promise<T>((resolve, reject) => {
-        const request = net.request({ url, session: this.connection, redirect: 'manual' })
+        const request = net.request({ url, session: connection, redirect: 'manual' })
         const timer = setTimeout(() => fail(new Error('更新请求超时。')), timeout)
         const fail = (error: Error) => {
           clearTimeout(timer)

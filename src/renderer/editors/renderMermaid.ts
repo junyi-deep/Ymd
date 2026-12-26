@@ -8,14 +8,18 @@ async function renderOnMain(code: string, prefix: string) {
   return (await renderAsync(code, { responsive: true, links: false, images: false, idPrefix: prefix })).svg
 }
 
-function releaseWorker() {
-  worker?.terminate()
+export function releaseMermaid() {
+  window.clearTimeout(idleTimer)
+  if (worker) {
+    worker.onmessage = worker.onerror = worker.onmessageerror = null
+    worker.terminate()
+  }
   worker = undefined
 }
 
 // renderDiagram serializes work per engine. A stuck worker can be discarded
 // without failing other diagrams waiting in the document or print queue.
-export function renderMermaid(code: string, prefix: string): Promise<string> {
+export function renderMermaid(code: string, prefix: string, signal: AbortSignal): Promise<string> {
   if (!workerAvailable) return renderOnMain(code, prefix)
   window.clearTimeout(idleTimer)
   try {
@@ -28,13 +32,18 @@ export function renderMermaid(code: string, prefix: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const id = ++nextRequest
     const timeout = window.setTimeout(() => {
-      releaseWorker()
+      releaseMermaid()
       reject(new Error('Mermaid 渲染超时。'))
     }, 30_000)
+    signal.addEventListener('abort', () => {
+      window.clearTimeout(timeout)
+      releaseMermaid()
+      reject(signal.reason)
+    }, { once: true })
     const failed = () => {
       window.clearTimeout(timeout)
       workerAvailable = false
-      releaseWorker()
+      releaseMermaid()
       resolve(renderOnMain(code, prefix))
     }
     target.onmessage = (event: MessageEvent<{ id: number; svg?: string; error?: string }>) => {
@@ -42,7 +51,7 @@ export function renderMermaid(code: string, prefix: string): Promise<string> {
       if (event.data.id !== id) return
       window.clearTimeout(timeout)
       target.onmessage = target.onerror = target.onmessageerror = null
-      idleTimer = window.setTimeout(releaseWorker, 30_000)
+      idleTimer = window.setTimeout(releaseMermaid, 30_000)
       if (svg !== undefined) resolve(svg)
       else reject(new Error(error ?? '无法渲染 Mermaid 图。'))
     }

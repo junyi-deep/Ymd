@@ -1,60 +1,12 @@
 import DOMPurify from 'dompurify'
-import { renderMermaid } from './renderMermaid'
+import { releaseMermaid, renderMermaid } from './renderMermaid'
+import { releasePlantUml, renderPlantUml } from './renderPlantUml'
 import type { DiagramKind } from './diagramSyntax'
 export { diagramKind } from './diagramSyntax'
 export type PreviewBlockKind = DiagramKind | 'math'
 
 export const diagramTitle = (kind: DiagramKind) => (kind === 'mermaid' ? 'Mermaid' : 'PlantUML') + ' 图'
 export const blockTitle = (kind: PreviewBlockKind) => kind === 'math' ? '公式块' : diagramTitle(kind)
-
-type Job = { id: number; code: string; resolve: (svg: string) => void; reject: (error: Error) => void }
-let job: Job | undefined
-let frame: HTMLIFrameElement | undefined
-let sequence = 0
-let timer = 0
-
-function resetFrame(error?: string) {
-  frame?.remove()
-  frame = undefined
-  window.removeEventListener('message', onFrameMessage)
-  window.clearTimeout(timer)
-  if (error) job?.reject(new Error(error))
-  job = undefined
-}
-
-function send() {
-  if (job) frame?.contentWindow?.postMessage({ type: 'ymd:plantuml-render', id: job.id, code: job.code }, location.origin)
-}
-
-function onFrameMessage(event: MessageEvent) {
-  if (!job || event.source !== frame?.contentWindow || event.origin !== location.origin || typeof event.data?.type !== 'string') return
-  const { type, id, svg, error } = event.data
-  if (type === 'ymd:plantuml-ready') {
-    if (error) { resetFrame(error); return }
-    send()
-  } else if (type === 'ymd:plantuml-result' && id === job.id) {
-    if (typeof svg === 'string') job.resolve(svg)
-    else job.reject(new Error(error ?? 'PlantUML 无法渲染。'))
-    job = undefined
-    window.clearTimeout(timer)
-    timer = window.setTimeout(() => resetFrame(), 30_000)
-  }
-}
-
-function renderPlantUml(code: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    job = { id: ++sequence, code, resolve, reject }
-    window.clearTimeout(timer)
-    timer = window.setTimeout(() => resetFrame('PlantUML 渲染超时。'), 30_000)
-    if (frame) { send(); return }
-    frame = document.createElement('iframe')
-    frame.hidden = true
-    frame.title = 'PlantUML'
-    frame.src = new URL('plantuml.html', document.baseURI).href
-    window.addEventListener('message', onFrameMessage)
-    document.body.append(frame)
-  })
-}
 
 const uniquePrefix = () => 'ymd-' + crypto.randomUUID().replaceAll('-', '')
 const cacheLimit = 2_000_000
@@ -63,19 +15,44 @@ type Consumer = { resolve: (result: Result) => void; reject: (error: unknown) =>
 
 // One active job per engine. Recycled widgets leave the queue immediately,
 // while identical diagrams and print requests can share the same rendering.
-function renderer(render: (code: string, prefix: string) => Promise<string>) {
+function renderer(render: (code: string, prefix: string, signal: AbortSignal) => Promise<string>, releaseEngine: () => void) {
   const cache = new Map<string, Result>()
   const pending = new Map<string, Set<Consumer>>()
   let cacheSize = 0
   let active: Set<Consumer> | undefined
+  let controller: AbortController | undefined
+  let abandoned = 0
+
+  // Keep the runtime warm through short scrolls and widget recycling. Once
+  // the last view disappears, do not pin a second renderer for 30 seconds.
+  let views = 0
+  let idleTimer = 0
+  function releaseWhenUnused() {
+    if (views || pending.size || idleTimer) return
+    idleTimer = window.setTimeout(() => {
+      idleTimer = 0
+      if (views || pending.size) return
+      releaseEngine()
+      cache.clear()
+      cacheSize = 0
+    }, 3_000)
+  }
+
+  function retain() {
+    views++
+    window.clearTimeout(idleTimer)
+    idleTimer = 0
+    return () => { views--; releaseWhenUnused() }
+  }
 
   async function next() {
     if (active || !pending.size) return
     const [code, consumers] = pending.entries().next().value!
     active = consumers
+    controller = new AbortController()
     try {
       const prefix = uniquePrefix()
-      const raw = await render(code, prefix)
+      const raw = await render(code, prefix, controller.signal)
       if (!consumers.size) return
       const svg = DOMPurify.sanitize(raw, {
         USE_PROFILES: { svg: true, svgFilters: true },
@@ -96,13 +73,16 @@ function renderer(render: (code: string, prefix: string) => Promise<string>) {
     } catch (error) {
       for (const consumer of consumers) consumer.reject(error)
     } finally {
+      window.clearTimeout(abandoned)
+      controller = undefined
       pending.delete(code)
       active = undefined
-      void next()
+      if (pending.size) void next()
+      else releaseWhenUnused()
     }
   }
 
-  return async (code: string, signal?: AbortSignal) => {
+  async function request(code: string, signal?: AbortSignal) {
     signal?.throwIfAborted()
     const cached = cache.get(code)
     if (cached) {
@@ -115,7 +95,16 @@ function renderer(render: (code: string, prefix: string) => Promise<string>) {
     return new Promise<Result>((resolve, reject) => {
       const cancel = () => {
         consumers.delete(consumer)
-        if (!consumers.size && consumers !== active) pending.delete(code)
+        if (!consumers.size) {
+          if (consumers !== active) pending.delete(code)
+          else {
+            // Allow a recycled card to rejoin. A slow, abandoned job must
+            // not block the newly visible graph until its 30-second timeout.
+            abandoned = window.setTimeout(() => {
+              if (consumers === active && !consumers.size) controller?.abort()
+            }, 1_000)
+          }
+        }
         reject(signal?.reason)
       }
       const consumer: Consumer = {
@@ -123,16 +112,22 @@ function renderer(render: (code: string, prefix: string) => Promise<string>) {
         reject: error => { signal?.removeEventListener('abort', cancel); reject(error) },
       }
       signal?.addEventListener('abort', cancel, { once: true })
+      if (consumers === active) window.clearTimeout(abandoned)
       consumers.add(consumer)
       void next()
     })
   }
+  return { request, retain }
 }
 
-const renderers = { mermaid: renderer(renderMermaid), plantuml: renderer(renderPlantUml) }
+const renderers = { mermaid: renderer(renderMermaid, releaseMermaid), plantuml: renderer(renderPlantUml, releasePlantUml) }
+
+export function retainDiagram(kind: DiagramKind) {
+  return renderers[kind].retain()
+}
 
 export async function renderDiagram(kind: DiagramKind, code: string, signal?: AbortSignal) {
-  const { svg, prefix } = await renderers[kind](code, signal)
+  const { svg, prefix } = await renderers[kind].request(code, signal)
   signal?.throwIfAborted()
   // Keep filter and marker references local to each SVG, including cache hits.
   if (kind === 'mermaid') return svg.replaceAll(prefix, uniquePrefix())

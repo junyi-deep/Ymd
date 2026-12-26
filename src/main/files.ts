@@ -57,6 +57,7 @@ function validName(name: string) {
 export class Files {
   private roots = new Set<string>()
   private singles = new Set<string>()
+  private restoring?: { entry: Entry; ready: Promise<Entry> }
   private writes = new Map<string, Promise<unknown>>()
   private renameSortNames = new Map<string, Map<string, string>>()
   attachmentFolder = 'assets'
@@ -69,6 +70,16 @@ export class Files {
   async library(directory: string) {
     await mkdir(directory, { recursive: true })
     return this.authorizeDirectory(directory)
+  }
+
+  // A saved network path can be slow to resolve. Its label may be displayed
+  // immediately, but only grant access after the usual canonical path checks.
+  restoreLibrary(directory: string, fallback: string) {
+    const entry = directoryEntry(directory)
+    const ready = this.authorizeDirectory(directory).catch(() => this.library(fallback))
+      .finally(() => { this.restoring = undefined })
+    this.restoring = { entry, ready }
+    return this.restoring
   }
 
   async authorizeDirectory(directory: string) {
@@ -97,6 +108,9 @@ export class Files {
 
   private async resolve(file: string, directory = false) {
     if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('路径无效。')
+    if (this.restoring && !this.singles.has(file) && containsPath(this.restoring.entry.path, file)) {
+      await this.restoring.ready
+    }
     const canonical = await realpath(file)
     if ((directory || !this.singles.has(canonical)) && !this.roots.has(canonical)) {
       const withinRoot = [...this.roots].some(root => {

@@ -68,7 +68,7 @@ const desktop: Desktop = {
     return () => ipcRenderer.removeListener('ymd:preferences', listener)
   },
   onWorkspaceChange: callback => {
-    const listener = (_: unknown, workspace: { library: Entry; recent: Entry[] }) => callback(workspace)
+    const listener = (_: unknown, workspace: { library: Entry; recent: Entry[]; recordsOnly?: boolean }) => callback(workspace)
     ipcRenderer.on('ymd:workspaceChanged', listener)
     return () => ipcRenderer.removeListener('ymd:workspaceChanged', listener)
   },

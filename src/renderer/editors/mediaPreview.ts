@@ -1,4 +1,6 @@
-export type MediaPreview = { type: 'image' | 'diagram'; src: string; title: string; svg?: string }
+export type MediaPreview =
+  | { type: 'image'; src: string; title: string; svg?: never }
+  | { type: 'diagram'; src?: string; title: string; svg: string }
 export const mediaPreviewEvent = 'ymd:media-preview'
 export const outlineDiagramEditEvent = 'ymd:outline-edit-diagram'
 
@@ -25,5 +27,8 @@ export function diagramPreview(svg: SVGSVGElement, title: string): MediaPreview 
   copy.setAttribute('width', String(width))
   copy.setAttribute('height', String(height))
   const source = new XMLSerializer().serializeToString(copy)
-  return { type: 'diagram', title, svg: source, src: 'data:image/svg+xml,' + encodeURIComponent(source) }
+  // Large SVGs can more than double in size as percent-encoded image URLs.
+  // Let the viewer own one short-lived Blob URL for both image elements.
+  const src = source.length < 65_536 ? 'data:image/svg+xml,' + encodeURIComponent(source) : undefined
+  return { type: 'diagram', title, svg: source, src }
 }

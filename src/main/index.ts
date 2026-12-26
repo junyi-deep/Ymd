@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile, rename, open, lstat, realpath, sta
 import { renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { attachmentFolderName, defaultPreferences, documentFontSizes, interfaceFontSizes, journalCleanupRange, documentHistoryLimit, mapExportExtensions, markdownImageExtension, markdownImageExtensions, paneWidths, recentFilesLimit, searchEngines, windowMaterialFor, windowShadowPresets } from '../shared/contracts'
+import { defaultPreferences, documentHistoryLimit, mapExportExtensions, markdownImageExtension, markdownImageExtensions, recentFilesLimit, windowMaterialFor } from '../shared/contracts'
 import type { Command, ContextMenuItem, Desktop, DocumentFile, Entry, FileKind, MapExportKind, MapShotRect, MarkdownImageUpload, Preferences, StorageDirectory, TreeChange, TreeMutation } from '../shared/contracts'
 import { Journals, journalDate } from './journals'
 import { initializeStorage, migrateStickers } from './storage'
@@ -19,8 +19,10 @@ import { registerPitchWindow } from './pitchWindow'
 import { DocumentWatcher } from './documentWatcher'
 import { DocumentChecks } from './documentChecks'
 import { Recovery } from './recovery'
+import { WorkspaceRecords } from './workspaceRecords'
 import { Releases } from './releases'
-import { appShortcuts, inputChord, isShortcutAccelerator, readShortcutOverrides, shortcutAccelerator, shortcutMenuLabel, ShortcutSequence, shortcutsFor, shortcutValue,
+import { normalizePreferences, readWindowProfile } from './preferences'
+import { appShortcuts, inputChord, isShortcutAccelerator, shortcutAccelerator, shortcutMenuLabel, ShortcutSequence, shortcutsFor, shortcutValue,
   type AppShortcut } from '../shared/shortcuts'
 
 const storage = initializeStorage()
@@ -49,7 +51,7 @@ if (primary) {
 } else app.quit()
 type EditorWindow = {
   window: BrowserWindow; initialFile?: Promise<DocumentFile | undefined>; closing: boolean; search?: AbortController
-  presented: boolean; pendingOpen: DocumentFile[]
+  presented: boolean; pendingOpen: DocumentFile[]; pendingState: Map<string, unknown>
   recording: boolean; keys: ShortcutSequence; documents: Set<string>; watchRevision: number
   draftRevisions: Map<string, symbol>
   frame?: ReturnType<typeof installWindowFrame>
@@ -60,104 +62,21 @@ const editors = new Map<number, EditorWindow>()
 let lastEditor: EditorWindow | undefined
 let quitAllowed = false
 let quitPending = false
-let windowSize = { width: 1220, height: 800 }
-let sizeFile: string | undefined
+// Start local configuration reads while Electron initializes. Only the primary
+// instance touches the workspace. Never delay launching a second-instance file.
+const sizeFile = path.join(storage.data, 'window-size.json')
+const settings = path.join(storage.data, 'preferences.json')
+const profile = primary ? readWindowProfile(sizeFile, settings) : undefined
+let windowSize: { width: number; height: number }
 let sizeTimer: NodeJS.Timeout | undefined
-let recovery: Recovery
+const recovery = new Recovery(path.join(storage.data, 'recovery'))
+const recoveryReady = primary ? recovery.load() : undefined
 const documentsWatcher = new DocumentWatcher((id, file) => editors.get(id)?.window.webContents.send('ymd:documentChanged', file))
 let preferences = defaultPreferences
 const windowsAcrylic = process.platform === 'win32' && Number(process.getSystemVersion().split('.')[2]) >= 22621
 const macVibrancy = 'hud'
 let preferenceWrite: Promise<unknown> = Promise.resolve()
 let appBindings = shortcutsFor('app', preferences.shortcuts, process.platform)
-
-function normalizePreferences(value: (Omit<Partial<Preferences>, 'journalCleanup'> & {
-  solidBackground?: boolean; journalCleanup?: boolean | string; outlineCodeLineNumbers?: boolean
-}) | null): Preferences {
-  const transparency = value?.windowTransparency
-  const width = (raw: unknown, { min, max }: { min: number; max: number }) =>
-    typeof raw === 'number' && Number.isFinite(raw) ? Math.min(max, Math.max(min, Math.round(raw))) : undefined
-  const directory = (raw: unknown) => typeof raw === 'string' && path.isAbsolute(raw) ? raw : undefined
-  const map = value?.mapDefaults
-  return {
-    journalCleanup: value?.journalCleanup !== false && value?.journalCleanup !== 'off',
-    journalCleanupDays: width(value?.journalCleanupDays, journalCleanupRange) ??
-      width(typeof value?.journalCleanup === 'string' ? Number(value.journalCleanup) : undefined, journalCleanupRange) ?? defaultPreferences.journalCleanupDays,
-    theme: value?.theme === 'dark' || value?.theme === 'light' ? value.theme : 'system',
-    size: value?.size === 'small' || value?.size === 'large' || value?.size === 'custom' ? value.size : 'normal',
-    interfaceFontSize: width(value?.interfaceFontSize, interfaceFontSizes) ?? defaultPreferences.interfaceFontSize,
-    documentFontSize: width(value?.documentFontSize, documentFontSizes) ?? defaultPreferences.documentFontSize,
-    interfaceFont: typeof value?.interfaceFont === 'string' && value.interfaceFont.trim().length > 0 &&
-      value.interfaceFont.length <= 160 && !/[\u0000-\u001f]/.test(value.interfaceFont) ? value.interfaceFont.trim() : defaultPreferences.interfaceFont,
-    windowTransparent: typeof value?.windowTransparent === 'boolean' ? value.windowTransparent : value?.solidBackground !== true,
-    windowBlur: typeof value?.windowBlur === 'boolean' ? value.windowBlur
-      : value?.solidBackground !== true && (process.platform === 'win32' || transparency !== 100),
-    windowShadow: {
-      enabled: value?.windowShadow?.enabled !== false,
-      preset: value?.windowShadow?.preset && Object.hasOwn(windowShadowPresets, value.windowShadow.preset)
-        ? value.windowShadow.preset : defaultPreferences.windowShadow.preset,
-      color: /^#[0-9a-f]{6}$/i.test(value?.windowShadow?.color ?? '') ? value!.windowShadow!.color.toLowerCase() : defaultPreferences.windowShadow.color,
-    },
-    libraryCollapsed: value?.libraryCollapsed === true,
-    localCollapsed: value?.localCollapsed === true,
-    windowTransparency: typeof transparency === 'number' && Number.isFinite(transparency)
-      ? Math.min(100, Math.max(0, Math.round(transparency))) : defaultPreferences.windowTransparency,
-    showFilenameTitle: value?.showFilenameTitle === true,
-    libraryDirectory: directory(value?.libraryDirectory),
-    attachmentMode: value?.attachmentMode === 'fixed' || value?.attachmentMode !== 'relative' && !!directory(value?.attachmentDirectory)
-      ? 'fixed' : 'relative',
-    attachmentFolder: attachmentFolderName(value?.attachmentFolder) ?? defaultPreferences.attachmentFolder,
-    attachmentFolders: Array.isArray(value?.attachmentFolders)
-      ? [...new Set(value.attachmentFolders.map(attachmentFolderName).filter((name): name is string => !!name))] : [],
-    showAttachmentDirectories: value?.showAttachmentDirectories === true,
-    attachmentDirectory: directory(value?.attachmentDirectory),
-    attachmentDirectories: Array.isArray(value?.attachmentDirectories) ? [...new Set(value.attachmentDirectories.flatMap(item => directory(item) ?? []))] : [],
-    stickerDirectory: directory(value?.stickerDirectory),
-    expandedFolders: Array.isArray(value?.expandedFolders) ? [...new Set(value.expandedFolders.flatMap(item => directory(item) ?? []).slice(0, 3000))] : [],
-    hiddenLocalEntries: Array.isArray(value?.hiddenLocalEntries) ? [...new Set(value.hiddenLocalEntries.flatMap(item => directory(item) ?? []).slice(0, 3000))] : [],
-    recentLimit: typeof value?.recentLimit === 'number' && Number.isFinite(value.recentLimit)
-      ? Math.min(recentFilesLimit, Math.max(1, Math.round(value.recentLimit))) : defaultPreferences.recentLimit,
-    markdownOutline: {
-      width: width(value?.markdownOutline?.width, paneWidths.outline),
-      position: value?.markdownOutline?.position === 'left' ? 'left' : 'right',
-      numbering: value?.markdownOutline?.numbering === 'flat' || value?.markdownOutline?.numbering === 'hierarchical'
-        ? value.markdownOutline.numbering : 'none',
-      visible: value?.markdownOutline?.visible === true,
-    },
-    sidebarWidth: width(value?.sidebarWidth, paneWidths.sidebar),
-    markdownPageWidth: value?.markdownPageWidth === 'narrow' || value?.markdownPageWidth === 'wide' ? value.markdownPageWidth : 'normal',
-    gitDiffFull: value?.gitDiffFull === true,
-    gitDiffDetail: value?.gitDiffDetail === 'line' || value?.gitDiffDetail === 'character' ? value.gitDiffDetail : 'word',
-    outlinePageWidth: value?.outlinePageWidth === 'narrow' || value?.outlinePageWidth === 'wide' ? value.outlinePageWidth : 'normal',
-    outlineRemainderVisible: value?.outlineRemainderVisible !== false,
-    mapRemainderVisible: value?.mapRemainderVisible !== false,
-    mapPanelWidth: width(value?.mapPanelWidth, paneWidths.map),
-    mapOverview: { visible: value?.mapOverview?.visible === true, position: value?.mapOverview?.position === 'right' ? 'right' : 'left' },
-    mapDefaults: {
-      layout: typeof map?.layout === 'string' && /^[A-Za-z]{1,32}$/.test(map.layout) ? map.layout : undefined,
-      palette: map?.palette === 'ocean' || map?.palette === 'coral' || map?.palette === 'night' || map?.palette === 'graphite' ? map.palette : undefined,
-      font: typeof map?.font === 'string' && map.font.length > 0 && map.font.length <= 160 && !/[\u0000-\u001f]/.test(map.font) ? map.font : undefined,
-      background: typeof map?.background === 'string' && /^(?:#[\da-f]{6}|transparent)$/i.test(map.background) ? map.background : undefined,
-      lineWidth: width(map?.lineWidth, { min: 1, max: 8 }),
-      lineStyle: map?.lineStyle === 'straight' || map?.lineStyle === 'direct' || map?.lineStyle === 'curve' ? map.lineStyle : undefined,
-      compact: typeof map?.compact === 'boolean' ? map.compact : undefined,
-      colored: typeof map?.colored === 'boolean' ? map.colored : undefined,
-    },
-    codeBlocks: {
-      lineNumbers: value?.codeBlocks?.lineNumbers === true || value?.outlineCodeLineNumbers === true,
-      wrap: value?.codeBlocks?.wrap === true,
-      limitHeight: value?.codeBlocks?.limitHeight !== false,
-    },
-    animations: value?.animations !== false,
-    documentTheme: value?.documentTheme === 'paper' || value?.documentTheme === 'mono' ? value.documentTheme : 'classic',
-    autoSave: value?.autoSave !== false,
-    remoteImages: value?.remoteImages === true,
-    autoCheckUpdates: value?.autoCheckUpdates !== false,
-    autoDownloadUpdates: value?.autoDownloadUpdates === true,
-    searchEngine: value?.searchEngine && Object.hasOwn(searchEngines, value.searchEngine) ? value.searchEngine : 'google',
-    shortcuts: readShortcutOverrides(value?.shortcuts, process.platform),
-  }
-}
 
 const macReducesTransparency = () => process.platform === 'darwin' && nativeTheme.prefersReducedTransparency
 const windowMaterial = (value = preferences) => windowMaterialFor(value, process.platform, windowsAcrylic, macReducesTransparency())
@@ -171,7 +90,18 @@ function editorFor(contents?: WebContents | null) {
 
 function broadcast(channel: string, value: unknown) {
   for (const editor of editors.values()) {
-    if (!editor.window.webContents.isDestroyed()) editor.window.webContents.send(channel, value)
+    if (editor.window.webContents.isDestroyed()) continue
+    // Changes during the gap between initialize() and the React subscriptions
+    // must not be lost. These channels always carry complete state snapshots.
+    if (editor.presented) editor.window.webContents.send(channel, value)
+    else {
+      const pending = editor.pendingState.get(channel)
+      // Keep a previously requested tree refresh when a newer snapshot only
+      // updates recents. The latest library and entries always take precedence.
+      if (channel === 'ymd:workspaceChanged' && pending && !(pending as { recordsOnly?: boolean }).recordsOnly) {
+        editor.pendingState.set(channel, { ...value as object, recordsOnly: false })
+      } else editor.pendingState.set(channel, value)
+    }
   }
 }
 
@@ -207,7 +137,7 @@ function setShortcutRecording(editor: EditorWindow, active: boolean) {
 }
 
 function flushWindowSize() {
-  if (!sizeTimer || !sizeFile) return
+  if (!sizeTimer) return
   clearTimeout(sizeTimer)
   sizeTimer = undefined
   try {
@@ -269,7 +199,7 @@ function createWindow(initialFile?: Promise<DocumentFile | undefined>) {
     visualEffectState: process.platform === 'darwin' ? 'active' : undefined,
     webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
-  const editor: EditorWindow = { window, initialFile, closing: false, recording: false, presented: false, pendingOpen: [],
+  const editor: EditorWindow = { window, initialFile, closing: false, recording: false, presented: false, pendingOpen: [], pendingState: new Map(),
     keys: new ShortcutSequence(), documents: new Set(), watchRevision: 0, draftRevisions: new Map() }
   editors.set(window.id, editor)
   lastEditor = editor
@@ -344,7 +274,7 @@ function handle<A extends unknown[], R>(name: keyof Desktop, run: (...args: A) =
   handleEditor(name, (_editor, ...args: A) => run(...args))
 }
 
-if (primary) void app.whenReady().then(async () => {
+if (profile) void app.whenReady().then(async () => {
   registerPitchWindow(rendererUrl, contents => editorFor(contents)?.window ?? null)
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
     if (permission === 'media') {
@@ -368,17 +298,18 @@ if (primary) void app.whenReady().then(async () => {
     const relative = decodeURIComponent(url.pathname.slice(1)) || 'index.html'
     const target = path.resolve(rendererRoot, relative)
     const fromRoot = path.relative(rendererRoot, target)
-    if (url.hostname !== 'app' || fromRoot.startsWith('..') || path.isAbsolute(fromRoot)) {
+    const diagramAsset = url.host === 'plantuml' &&
+      /^(?:plantuml\.html|assets\/(?:preload-helper|rolldown-runtime|plantuml|viz-global|themes|openiconic|emoji)-[A-Za-z0-9_-]+\.js)$/.test(relative)
+    if ((url.host !== 'app' && !diagramAsset) || fromRoot.startsWith('..') || path.isAbsolute(fromRoot)) {
       return new Response(null, { status: 404 })
     }
     return net.fetch(pathToFileURL(target).href)
   })
   const { data, previous, documents: defaultLibrary, stickers: defaultStickerDirectory } = storage
-  sizeFile = path.join(data, 'window-size.json')
-  const settings = path.join(data, 'preferences.json')
-  const recentFile = path.join(data, 'recent.json')
-  const historyFile = path.join(data, 'document-history.json')
-  recovery = new Recovery(path.join(data, 'recovery'))
+  const recentFile = new WorkspaceRecords<Entry>(path.join(data, 'recent.json'),
+    entry => typeof entry?.path === 'string' && path.isAbsolute(entry.path))
+  const historyFile = new WorkspaceRecords<string>(path.join(data, 'document-history.json'),
+    file => typeof file === 'string' && path.isAbsolute(file))
   const releases = new Releases(data, status => broadcast('ymd:updateStatus', status))
   let updateTimer: NodeJS.Timeout | undefined
   function scheduleUpdateChecks() {
@@ -392,29 +323,12 @@ if (primary) void app.whenReady().then(async () => {
     updateTimer = setInterval(check, 60 * 60_000).unref()
     check()
   }
-  const [sizeText, settingsText, storedRecent, storedHistory] = await Promise.all([
-    readFile(sizeFile, 'utf8').catch(() => ''),
-    readFile(settings, 'utf8').catch(() => ''),
-    readFile(recentFile, 'utf8').catch(error => {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      return undefined
-    }),
-    readFile(historyFile, 'utf8').catch(() => undefined),
-    recovery.load(), releases.network.load(),
-  ])
-  try {
-    const size = JSON.parse(sizeText)
-    if (Number.isInteger(size.width) && size.width >= 660 && Number.isInteger(size.height) && size.height >= 510) windowSize = size
-  } catch {}
+  const proxyReady = releases.network.load()
+  const profileData = await profile
+  windowSize = profileData.windowSize
+  preferences = profileData.preferences
+  const { oldProject } = profileData
   const localMapLocations = new LocalMapLocations(path.join(data, 'map-locations.json'))
-  let oldProject: unknown
-  try {
-    const value = JSON.parse(settingsText)
-    preferences = normalizePreferences(value)
-    oldProject = value?.projectDirectory
-  } catch {
-    preferences = defaultPreferences
-  }
   function updateAttachmentDirectories() {
     files.attachmentDirectory = preferences.attachmentMode === 'fixed' ? preferences.attachmentDirectory : undefined
     files.attachmentFolder = preferences.attachmentFolder
@@ -424,31 +338,40 @@ if (primary) void app.whenReady().then(async () => {
       ...(preferences.attachmentDirectory ? [preferences.attachmentDirectory] : [])])]
   }
   updateAttachmentDirectories()
-  let library = (preferences.libraryDirectory && await files.authorizeDirectory(preferences.libraryDirectory).catch(() => null))
-    || await files.library(defaultLibrary)
-  const journalRoot = await files.library(path.join(storage.root, 'journals'))
+  const journalDirectory = files.library(path.join(storage.root, 'journals'))
+  const libraryOpening = preferences.libraryDirectory ? files.restoreLibrary(preferences.libraryDirectory, defaultLibrary) : undefined
+  let library = libraryOpening?.entry ?? await files.library(defaultLibrary)
+  const journalRoot = await journalDirectory
   const journals = new Journals(journalRoot.path)
   let recent: Entry[] = []
   let recentWrite: Promise<unknown> = Promise.resolve()
   let treeWrite: Promise<TreeChange[] | null> = Promise.resolve(null)
   const temporaryRoots = new Set<Entry>()
-  const roots = () => [library, journalRoot, ...recent.filter(entry => entry.kind === 'directory' && entry.path !== library.path && entry.path !== journalRoot.path), ...temporaryRoots]
+  const roots = () => [
+    ...(library === libraryOpening?.entry ? [] : [library]), journalRoot,
+    ...recent.filter(entry => entry.kind === 'directory' && entry.path !== library.path && entry.path !== journalRoot.path), ...temporaryRoots,
+  ]
+  if (libraryOpening) void libraryOpening.ready.then(selected => {
+    // A settings change can supersede a slow network volume during startup.
+    if (library === libraryOpening.entry) {
+      library = selected
+      if (selected.path !== libraryOpening.entry.path) broadcast('ymd:workspaceChanged', { library, recent })
+    }
+    files.retainRoots(roots())
+  }).catch(error => console.warn('无法恢复文档库。', error))
   let workspaceReady: Promise<void> = Promise.resolve()
-  async function persistRecent(next: Entry[]) {
-    await writeFile(recentFile + '.tmp', JSON.stringify(next), { flush: true })
-    await rename(recentFile + '.tmp', recentFile)
-  }
-  async function saveRecent(next: Entry[], publish = true) {
+  type RecentNotification = 'tree' | 'records' | false
+  async function saveRecent(next: Entry[], publish: RecentNotification = 'tree') {
     const entries = next.map(entryMetadata)
-    await persistRecent(entries)
+    await recentFile.save(entries)
     recent = entries
     if (publish) {
       files.retainRoots(roots())
-      broadcast('ymd:workspaceChanged', { library, recent })
+      broadcast('ymd:workspaceChanged', { library, recent, recordsOnly: publish === 'records' })
     }
     return recent
   }
-  const writeRecent = (change: (items: Entry[]) => Entry[], publish = true) => {
+  const writeRecent = (change: (items: Entry[]) => Entry[], publish: RecentNotification = 'tree') => {
     const task = recentWrite.catch(() => {}).then(async () => {
       await workspaceReady
       const changed = change(recent)
@@ -467,7 +390,10 @@ if (primary) void app.whenReady().then(async () => {
   async function restoreWorkspace() {
     const oldLibrary = path.join(previous, 'Documents')
     const workspaceMarker = path.join(data, '.workspace-layout-v2')
-    const legacyRoot = await realpath(storage.root)
+    const [legacyRoot, storedRecent, storedHistory] = await Promise.all([
+      realpath(storage.root),
+      recentFile.load(), historyFile.load(),
+    ])
     const reserved = ['documents', 'stickers', 'config', 'journals']
     files.hiddenStorageDirectories = new Set(reserved.map(name => path.join(legacyRoot, name)))
     if (storedRecent === undefined) {
@@ -482,28 +408,23 @@ if (primary) void app.whenReady().then(async () => {
       }
       await saveRecent(recent, false)
     } else {
-      let parsed: unknown
-      try { parsed = JSON.parse(storedRecent) } catch {}
-      if (Array.isArray(parsed)) {
-        // Older copies and moves sometimes stored the entire document. Clean
-        // only metadata here, preserving the order and any offline paths.
-        if (parsed.some(item => typeof item?.text === 'string') && parsed.every(item => typeof item?.path === 'string')) {
-          await persistRecent(parsed.map(entryMetadata)).catch(error => console.warn('无法清理旧版最近文件记录。', error))
-        }
-        const savedEntries = parsed.slice(0, recentFilesLimit)
-        const seen = new Set<string>()
-        // Bound simultaneous lookups so many local or network paths do not starve other work.
-        for (let index = 0; index < savedEntries.length; index += 32) {
-          const opened = await Promise.all(savedEntries.slice(index, index + 32).map(async saved => {
-            if (typeof saved?.path !== 'string' || !path.isAbsolute(saved.path)) return null
-            const entry = await (saved.kind === 'directory' ? files.authorizeDirectory(saved.path) : files.authorizeFileEntry(saved.path)).catch(() => null)
-            return entry && { ...entry, name: entry.path === legacyRoot && entry.kind === 'directory' ? '旧版文档' : entry.name, lastOpened: Number.isFinite(saved.lastOpened) ? saved.lastOpened as number : undefined }
-          }))
-          for (const entry of opened) {
-            if (!entry || seen.has(entry.path)) continue
-            recent.push(entry)
-            seen.add(entry.path)
-          }
+      // Older copies and moves sometimes stored the entire document. Clean
+      // only metadata here, preserving the order and any offline paths.
+      if (storedRecent.some(item => 'text' in item)) {
+        await recentFile.save(storedRecent.map(entryMetadata)).catch(error => console.warn('无法清理旧版最近文件记录。', error))
+      }
+      const savedEntries = storedRecent.slice(0, recentFilesLimit)
+      const seen = new Set<string>()
+      // Bound simultaneous lookups so many local or network paths do not starve other work.
+      for (let index = 0; index < savedEntries.length; index += 32) {
+        const opened = await Promise.all(savedEntries.slice(index, index + 32).map(async saved => {
+          const entry = await (saved.kind === 'directory' ? files.authorizeDirectory(saved.path) : files.authorizeFileEntry(saved.path)).catch(() => null)
+          return entry && { ...entry, name: entry.path === legacyRoot && entry.kind === 'directory' ? '旧版文档' : entry.name, lastOpened: Number.isFinite(saved.lastOpened) ? saved.lastOpened as number : undefined }
+        }))
+        for (const entry of opened) {
+          if (!entry || seen.has(entry.path)) continue
+          recent.push(entry)
+          seen.add(entry.path)
         }
       }
       recent.sort((left, right) => (right.lastOpened ?? 0) - (left.lastOpened ?? 0))
@@ -523,14 +444,9 @@ if (primary) void app.whenReady().then(async () => {
 
     documentHistory = recent.filter(entry => entry.kind !== 'directory').slice(0, documentHistoryLimit)
     if (storedHistory !== undefined) {
-      let parsed: unknown
-      try { parsed = JSON.parse(storedHistory) } catch {}
-      if (Array.isArray(parsed)) {
-        const entries = await Promise.all(parsed.slice(0, documentHistoryLimit).map(file =>
-          typeof file === 'string' && path.isAbsolute(file) ? files.authorizeFileEntry(file).catch(() => null) : null))
-        const available = entries.filter(entry => entry !== null)
-        documentHistory = [...new Map(available.map(entry => [entry.path, entry])).values()]
-      }
+      const entries = await Promise.all(storedHistory.slice(0, documentHistoryLimit).map(file => files.authorizeFileEntry(file).catch(() => null)))
+      const available = entries.filter(entry => entry !== null)
+      documentHistory = [...new Map(available.map(entry => [entry.path, entry])).values()]
     }
   }
   let historyWrite = Promise.resolve()
@@ -541,8 +457,7 @@ if (primary) void app.whenReady().then(async () => {
       if (changed === documentHistory) return
       const next = [...new Map(changed.map(entry => [entry.path, entry])).values()].slice(0, documentHistoryLimit)
       if (next.length === documentHistory.length && next.every((entry, index) => entry === documentHistory[index])) return
-      await writeFile(historyFile + '.tmp', JSON.stringify(next.map(entry => entry.path)), { flush: true })
-      await rename(historyFile + '.tmp', historyFile)
+      await historyFile.save(next.map(entry => entry.path))
       documentHistory = next
       broadcast('ymd:documentHistory', next)
     })
@@ -612,7 +527,7 @@ if (primary) void app.whenReady().then(async () => {
       const now = new Date()
       const date = journalDate(now)
       if (!force && date === today) return
-      await journals.ensureToday(date)
+      await Promise.all([journals.ensureToday(date), recoveryReady])
       if (preferences.journalCleanup) {
         now.setDate(now.getDate() - preferences.journalCleanupDays)
         await cleanJournals(date, journalDate(now))
@@ -665,8 +580,9 @@ if (primary) void app.whenReady().then(async () => {
   handleEditor('initialize', async editor => {
     const initial = editor.initialFile
     editor.initialFile = undefined
-    const initialFile = await initial
+    const [initialFile] = await Promise.all([initial, recoveryReady, proxyReady])
     if (initialFile && !editor.window.isDestroyed()) editor.documents.add(initialFile.path)
+    editor.pendingState.clear()
     return { library, journalRoot, recent, preferences, platform: process.platform, windowsAcrylic, initialFile,
       recoveries: recovery.list(), documentHistory, defaultStickerDirectory, macReducesTransparency: macReducesTransparency(), version: app.getVersion(),
       updateProxy: releases.network.publicProxy(), release: releases.status }
@@ -674,6 +590,8 @@ if (primary) void app.whenReady().then(async () => {
   handleEditor('workspacePainted', editor => {
     if (editor.presented) return
     editor.presented = true
+    for (const [channel, state] of editor.pendingState) editor.window.webContents.send(channel, state)
+    editor.pendingState.clear()
     if (!editor.window.isVisible()) editor.window.show()
     if (editor.pendingOpen.length) editor.window.webContents.send('ymd:externalOpen', editor.pendingOpen.splice(0))
   })
@@ -766,7 +684,8 @@ if (primary) void app.whenReady().then(async () => {
     } finally { quitPending = false }
   })
   handle('openLibraryDirectory', async () => {
-    const message = await shell.openPath(library.path)
+    if (library === libraryOpening?.entry) await libraryOpening.ready
+    const message = await shell.openPath(await files.authorizedDirectory(library.path))
     if (message) throw new Error(message)
   })
   handle('list', (directory: string) => files.list(directory))
@@ -942,7 +861,7 @@ if (primary) void app.whenReady().then(async () => {
           .sort((left, right) => (right.lastOpened ?? 0) - (left.lastOpened ?? 0))[0]
         const opened = enclosing ?? { path: document.path, name: document.name, kind: document.kind }
         return [{ ...opened, lastOpened: Date.now() }, ...items.filter(entry => entry.path !== opened.path && entry.path !== document.path)]
-      })
+      }, recent.some(entry => entry.kind === 'directory' && containsPath(entry.path, document.path)) ? 'tree' : 'records')
       const expand: string[] = []
       if (enclosing) {
         let folder = path.dirname(document.path)
@@ -1431,13 +1350,17 @@ if (primary) void app.whenReady().then(async () => {
     })
   }
   openFromSystem(initialPaths.splice(0))
-  workspaceReady = restoreWorkspace().catch(error => { console.warn('无法恢复本机文件记录。', error) }).then(() => {
+  workspaceReady = restoreWorkspace().catch(error => {
+    recentFile.protect()
+    historyFile.protect()
+    console.warn('无法恢复本机文件记录。', error)
+  }).then(() => {
     files.retainRoots(roots())
-    broadcast('ymd:workspaceChanged', { library, recent })
+    broadcast('ymd:workspaceChanged', { library, recent, recordsOnly: true })
     broadcast('ymd:documentHistory', documentHistory)
   })
   void migrateStickers(previous, defaultStickerDirectory, data).catch(error => { console.warn('无法迁移旧版贴纸。', error) })
-  scheduleUpdateChecks()
+  void proxyReady.then(scheduleUpdateChecks)
   nativeTheme.on('updated', () => applyBackground())
   app.on('activate', () => { if (!editors.size && !quitPending) createWindow() })
 })

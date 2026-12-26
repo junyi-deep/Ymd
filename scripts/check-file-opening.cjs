@@ -114,6 +114,39 @@ async function check(window) {
     ...JSON.parse(await fs.readFile(path.join(profile, 'recent.json'), 'utf8'))]) {
     assert.ok(!('text' in entry || 'version' in entry), 'Document data stays out of tree and recent entries')
   }
+  // A second window can open the same file while the first has a draft.
+  // Committing composition in the new window must not overwrite that draft.
+  const editor = query('.markdown-surface .cm-content')
+  await evaluate(editor + '.focus()')
+  web.insertText('窗口草稿')
+  await content('窗口草稿')
+  const created = new Promise(resolve => app.once('browser-window-created', (_, other) => resolve(other)))
+  await evaluate(`window.desktop.newWindow(${file})`)
+  const other = (await created).webContents
+  other.debugger.attach()
+  try {
+    await other.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await other.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+      width: 960, height: 680, deviceScaleFactor: 2, mobile: false,
+    })
+    for (let attempt = 0; attempt < 150; attempt++) {
+      if (await other.executeJavaScript(editor + '?.textContent.includes("Other document text")')) break
+      await delay(40)
+    }
+    await other.executeJavaScript(editor + '.focus()')
+    await other.debugger.sendCommand('Input.imeSetComposition', { text: 'shan', selectionStart: 4, selectionEnd: 4 })
+    await other.debugger.sendCommand('Input.insertText', { text: '山间笔记' })
+    await other.executeJavaScript(query('button.save-status') + '.click()')
+    await wait('!!' + query('.conflict-load'), 'A competing edit prompts the first window to resolve its conflict')
+    await content('窗口草稿')
+    const saved = await fs.readFile(renamed, 'utf8')
+    assert.ok(saved.includes('山间笔记') && !saved.includes('shan') && !saved.includes('窗口草稿'))
+    await click('.conflict-load')
+    await content('山间笔记')
+  } finally {
+    other.debugger.detach()
+  }
+  console.log('Verified composition and conflict recovery across windows at 2x scale')
   console.log('Verified cold and warm open, file drag/drop, local removal and deletion on ' + process.platform)
 }
 

@@ -15,7 +15,7 @@ Object.assign(window, {
   },
 })
 
-const origin = window.location.origin
+const origin = location.protocol === 'ymd:' ? 'ymd://app' : location.origin
 function send(value: { type: string; id?: number; svg?: string; error?: string }) {
   if (window.parent !== window) window.parent.postMessage(value, origin)
 }
@@ -30,8 +30,22 @@ window.addEventListener('message', event => {
   catch (error) { fail(error) }
 })
 
-const graphviz = document.createElement('script')
-graphviz.src = vizScript
-graphviz.onload = () => send({ type: 'ymd:plantuml-ready' })
-graphviz.onerror = () => send({ type: 'ymd:plantuml-ready', error: 'PlantUML 布局引擎无法载入。' })
-document.head.append(graphviz)
+// The official engine requests Viz only for diagrams with a Graphviz layout.
+// Sequence diagrams can start without loading or compiling its WASM runtime.
+type Graphviz = { instance: () => Promise<unknown> }
+let graphviz: Promise<unknown> | undefined
+function loadGraphviz() {
+  return graphviz ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = vizScript
+    script.onload = () => {
+      const viz = (window as Window & { Viz?: Graphviz }).Viz
+      if (viz) resolve(viz.instance())
+      else reject(new Error('PlantUML 布局引擎不可用。'))
+    }
+    script.onerror = () => reject(new Error('PlantUML 布局引擎无法载入。'))
+    document.head.append(script)
+  })
+}
+Object.assign(window, { PLANTUML_VIZ: { instance: loadGraphviz } })
+send({ type: 'ymd:plantuml-ready' })

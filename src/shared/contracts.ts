@@ -287,7 +287,7 @@ export interface Desktop {
   newWindow(path?: string): Promise<void>
   onDocumentChanged(callback: (path: string) => void): () => void
   onPreferences(callback: (preferences: Preferences) => void): () => void
-  onWorkspaceChange(callback: (workspace: { library: Entry; recent: Entry[] }) => void): () => void
+  onWorkspaceChange(callback: (workspace: { library: Entry; recent: Entry[]; recordsOnly?: boolean }) => void): () => void
   onRecoveryList(callback: (recoveries: RecoveryEntry[]) => void): () => void
   recordDraft(path: string, draft: RecoveryDraft | null): Promise<void>
   restoreDraft(id: string): Promise<{ file: DocumentFile; draft: RecoveryDraft; missing: boolean } | null>

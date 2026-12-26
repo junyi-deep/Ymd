@@ -156,19 +156,25 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     const unsubscribeExternalOpen = window.desktop.onExternalOpen(files => externalOpen.current(files))
     const query = matchMedia('(prefers-color-scheme: dark)')
     const onTheme = () => setSystemDark(query.matches)
+    // The initial mount already reads the tree. Only refresh after leaving
+    // the application and coming back, not on the first window.show().
     const onFocus = () => setRevision(value => value + 1)
+    const onBlur = () => window.addEventListener('focus', onFocus, { once: true })
     query.addEventListener('change', onTheme)
     const unsubscribeTransparency = window.desktop.onReducedTransparency(setMacReducesTransparency)
-    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
     const unsubscribeUpdate = window.desktop.onUpdateStatus(setRelease)
     const unsubscribePreferences = window.desktop.onPreferences(next => { lastPreferences.current = next; setPreferences(next) })
-    const unsubscribeRecovery = window.desktop.onRecoveryList(setRecoveries)
+    const unsubscribeRecovery = window.desktop.onRecoveryList(entries => {
+      setRecoveries(entries)
+      if (!entries.length) setPrompt(current => current?.type === 'recovery' ? undefined : current)
+    })
     const unsubscribeHistory = window.desktop.onDocumentHistory(setDocumentHistory)
     const unsubscribeJournals = window.desktop.onJournalsChanged(setJournals)
     const unsubscribeWorkspace = window.desktop.onWorkspaceChange(next => {
       setLibrary(next.library)
       setRecent(next.recent)
-      setRevision(value => value + 1)
+      if (!next.recordsOnly) setRevision(value => value + 1)
     })
     const unsubscribe = window.desktop.onCommand(command => commandRef.current(command))
     return () => {
@@ -183,6 +189,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
       unsubscribeJournals()
       query.removeEventListener('change', onTheme)
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
     }
   }, [])
 
@@ -204,7 +211,7 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
     return saved
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     document.documentElement.dataset.size = preferences.size
     document.documentElement.dataset.windowMaterial = windowMaterialFor(preferences, platform, windowsAcrylic, macReducesTransparency)
@@ -1046,13 +1053,12 @@ export function App({ bootstrap }: { bootstrap: ReturnType<typeof window.desktop
                 showFile(restored.file)
                 await sessions.restore(restored.file, restored.draft, restored.missing, scopeOf(restored.file.path))
                 await window.desktop.discardDraft(entry.id)
-                setPrompt(undefined)
+                setPrompt(current => current?.type === 'recovery' ? undefined : current)
               }
             } finally { setBusy(false) }
           })}>恢复</button>
           <button className="tool-button" disabled={busy} onClick={() => run(async () => {
             await window.desktop.discardDraft(entry.id)
-            if (recoveries.length === 1) setPrompt(undefined)
           })}>丢弃</button>
         </div>)}
         {notice && <p className="form-error" role="alert">{notice}</p>}

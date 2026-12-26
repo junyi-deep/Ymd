@@ -20,6 +20,7 @@ function pixelCrop(area: CropArea | undefined, size: Size) {
 export function MediaViewer({ request, close }: { request: MediaPreview; close: () => void }) {
   const modal = useRef<HTMLDialogElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
+  const preview = useRef<HTMLImageElement>(null)
   const [frame, setFrame] = useState<Size>({ width: 1, height: 1 })
   const [size, setSize] = useState<Size>()
   const [source, setSource] = useState(request.src)
@@ -56,8 +57,17 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
   }, [])
 
   useLayoutEffect(() => {
-    if (source !== request.src) return () => URL.revokeObjectURL(source)
-  }, [source, request.src])
+    if (request.type === 'diagram' && !request.src) {
+      const url = URL.createObjectURL(new Blob([request.svg], { type: 'image/svg+xml' }))
+      setSource(url)
+      return () => URL.revokeObjectURL(url)
+    }
+    setSource(request.src)
+  }, [request])
+
+  useLayoutEffect(() => {
+    if (request.type === 'image' && source && source !== request.src) return () => URL.revokeObjectURL(source)
+  }, [source, request])
 
   function resetView() { setZoom(1); setLocation(center) }
   function resize(factor: number, anchor?: Point) {
@@ -87,10 +97,14 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
   }
 
   async function bitmap(crop?: CropArea, rotate = false) {
-    const src = /^https?:/i.test(source) ? await window.desktop.readPreviewImage(source) : source
-    const image = new Image()
-    image.src = src
-    await image.decode()
+    if (!source) throw new Error('图像尚未载入。')
+    let image = preview.current
+    if (/^https?:/i.test(source)) {
+      image = new Image()
+      image.src = await window.desktop.readPreviewImage(source)
+      await image.decode()
+    }
+    if (!image?.naturalWidth || !image.complete) throw new Error('图像尚未载入。')
     const bounds = pixelCrop(crop, { width: image.naturalWidth, height: image.naturalHeight })
     if (bounds.width < 2 || bounds.height < 2) throw new Error('请选择更大的裁剪范围。')
     if (bounds.width * bounds.height > 36_000_000 || bounds.width > 16000 || bounds.height > 16000) throw new Error('图像尺寸太大，请裁剪后重试。')
@@ -143,7 +157,7 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
     })
   }
   const selection = area && pixelCrop(area, { width, height })
-  const edited = source !== request.src
+  const edited = request.type === 'image' && source !== request.src
   function download(format: 'svg' | 'png') {
     void work(async () => {
       const data = format === 'svg' ? new TextEncoder().encode(request.svg!).buffer : await (await bitmap()).arrayBuffer()
@@ -207,8 +221,8 @@ export function MediaViewer({ request, close }: { request: MediaPreview; close: 
           y: current.location.y - (now.y - current.start.y) / height })
       }}
       onLostPointerCapture={() => { drag.current = undefined }}>
-      <img className="media-image" src={source} alt={request.title} draggable={false}
-        style={{ left, top, width, height, visibility: size ? undefined : 'hidden' }}
+      <img ref={preview} className="media-image" src={source} alt={request.title} draggable={false}
+        style={{ left: 0, top: 0, transform: `translate(${left}px, ${top}px)`, width, height, visibility: size ? undefined : 'hidden' }}
         onLoad={event => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         onError={() => { setSize(undefined); setNotice('无法显示图片。') }} />
       {cropping && selection && <div className="media-crop-area"

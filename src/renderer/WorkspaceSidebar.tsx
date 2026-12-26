@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type Dispatch, type MouseEvent, type SetStateAction } from 'react'
 import { AppWindow, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FilePlus2, FileText, FolderInput, Folders, ListChecks, LocateFixed, Minus, Pencil, Pin, Plus, Settings2, Shapes, Star, Trash2, X } from 'lucide-react'
 import type { Entry, FileKind, Preferences, Scope, TreeMutation } from '../shared/contracts'
-import { FileTreeRow, FilesTree, type TreeDrag, type TreeRename } from './FilesTree'
+import { FileTreeRow, FilesTree, renderTreePages, type TreeDrag, type TreeRename } from './FilesTree'
 import { IconButton } from './IconButton'
 import { MarkdownMenu, type MenuItem } from './editors/MarkdownMenu'
 import { PaneResize } from './PaneResize'
@@ -267,7 +267,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               onClick={event => menuAt(event, 'open')}><Plus size={17} /></button>
             </div>
           </div>
-          <div id="local-section-files">{!preferences.localCollapsed && (local.length ? local.map(entry => entry.kind === 'directory' ? tree(entry, 'local', false) :
+          <div id="local-section-files">{!preferences.localCollapsed && (local.length ?
+            renderTreePages(local, expandedFolders, [activePath, treeMenu?.target?.path, treeRename?.path, revealLocalPath], entry => entry.kind === 'directory' ? tree(entry, 'local', false) :
             <FileTreeRow key={entry.path} entry={entry} depth={0} selected={activePath === entry.path} menuOpen={treeMenu?.target?.path === entry.path}
               checked={batchScope === 'local' ? batch?.has(entry.path) : undefined} onCheck={() => toggleBatch(entry)}
               rename={treeRename?.path === entry.path ? treeRename : undefined}

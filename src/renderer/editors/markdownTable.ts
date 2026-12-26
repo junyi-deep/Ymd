@@ -1,3 +1,4 @@
+import { markdownStructure } from './markdownStructure'
 import { isolateHistory } from '@codemirror/commands'
 import { syntaxTree } from '@codemirror/language'
 import { getSearchQuery, searchPanelOpen, type SearchQuery } from '@codemirror/search'
@@ -56,12 +57,14 @@ function dividerCells(line: string) {
   return cells.every(cell => /^:?-+:?$/.test(cell)) ? cells : undefined
 }
 
-function parseTable(text: string, start: number) {
+// Cell offsets are relative to the table, so an edit earlier in the document
+// does not require reparsing every row just to move its search positions.
+function parseTable(text: string) {
   const [header, divider, ...body] = text.split('\n')
   const markers = divider && dividerCells(divider)
   if (!markers) return
-  let position = start + header.length + divider.length + 2
-  const sourceRows = [splitRow(header, start), ...body.map(line => {
+  let position = header.length + divider.length + 2
+  const sourceRows = [splitRow(header), ...body.map(line => {
     const cells = splitRow(line, position)
     position += line.length + 1
     return cells
@@ -402,14 +405,15 @@ class EditableTable extends WidgetType {
 
 type TableRange = { from: number; to: number; text: string } & NonNullable<ReturnType<typeof parseTable>>
 
-function tableRanges(state: EditorState) {
+function tableRanges(state: EditorState, previous: TableRange[] = []) {
   const tables: TableRange[] = []
+  const reusable = new Map(previous.map(table => [table.text, table]))
   function add(from: number, to: number) {
     const text = state.sliceDoc(from, to)
-    const parsed = parseTable(text, from)
-    if (parsed) tables.push({ from, to, text, ...parsed })
+    const parsed = reusable.get(text) ?? parseTable(text)
+    if (parsed) tables.push({ from, to, text, data: parsed.data, sourceRows: parsed.sourceRows })
   }
-  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
+  for (const node of markdownStructure(state).tables) {
     if (node.name === 'Table') {
       if (state.doc.lineAt(node.from).from === node.from) add(node.from, node.to)
       continue
@@ -444,7 +448,7 @@ function tableRanges(state: EditorState) {
 function matchedCell(table: TableRange, range: SelectionRange): Cell | undefined {
   if (range.to < table.from || range.from > table.to) return
   for (const [row, cells] of table.sourceRows.entries()) {
-    const column = cells.findIndex(cell => cell.from < range.to && cell.to > range.from)
+    const column = cells.findIndex(cell => table.from + cell.from < range.to && table.from + cell.to > range.from)
     if (column >= 0) return { row, column }
   }
 }
@@ -457,15 +461,16 @@ function tableHighlights(state: EditorState, table: TableRange, query: SearchQue
   const columns = table.data.alignment.length
   for (const [row, cells] of table.sourceRows.entries()) {
     for (const [column, cell] of cells.entries()) {
-      while (!hit.done && hit.value.to <= cell.from) hit = cursor.next()
+      const cellFrom = table.from + cell.from, cellTo = table.from + cell.to
+      while (!hit.done && hit.value.to <= cellFrom) hit = cursor.next()
       const matches: TableTextMatch[] = []
-      while (!hit.done && hit.value.from < cell.to) {
+      while (!hit.done && hit.value.from < cellTo) {
         const { from, to } = hit.value
-        const start = Math.max(from, cell.from)
-        const end = Math.min(to, cell.to)
-        if (start < end) matches.push({ from: start - cell.from, to: end - cell.from,
+        const start = Math.max(from, cellFrom)
+        const end = Math.min(to, cellTo)
+        if (start < end) matches.push({ from: start - cellFrom, to: end - cellFrom,
           selected: state.selection.ranges.some(range => range.from === from && range.to === to) })
-        if (to > cell.to) break
+        if (to > cellTo) break
         hit = cursor.next()
       }
       if (matches.length) highlights.set(row * columns + column, matches)
@@ -496,7 +501,7 @@ const tableState = StateField.define({
   update(value, transaction) {
     const { state, startState } = transaction
     const changed = transaction.docChanged || syntaxTree(startState) !== syntaxTree(state)
-    const tables = changed ? tableRanges(state) : value.tables
+    const tables = changed ? tableRanges(state, value.tables) : value.tables
     const searchSelection = transaction.selection
       ? transaction.isUserEvent('select.search') || transaction.isUserEvent('input.replace') : value.searchSelection
     const resized = transaction.effects.filter(effect => effect.is(resizeColumns))
@@ -516,7 +521,10 @@ const tableState = StateField.define({
       const columns = new Map(tables.map(table => [table.from, table.data.alignment.length]))
       for (const [from, sizes] of widths) if (sizes.length !== columns.get(from)) widths.delete(from)
     }
-    return changed || resized.length || transaction.selection || startState.readOnly !== state.readOnly ||
+    const touches = (s: EditorState) => s.selection.ranges.some(range =>
+      tables.some(table => range.from <= table.to && range.to >= table.from))
+    return changed || resized.length || searchSelection !== value.searchSelection ||
+      transaction.selection && (touches(startState) || touches(state)) || startState.readOnly !== state.readOnly ||
       searchPanelOpen(startState) !== searchPanelOpen(state) ||
       searchPanelOpen(state) && !getSearchQuery(startState).eq(getSearchQuery(state))
       ? { tables, widths, searchSelection, ranges: decorations(state, tables, widths, searchSelection) } : value

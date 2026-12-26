@@ -1,4 +1,5 @@
 import { countColumn, EditorState, Facet, StateField, type Range } from '@codemirror/state'
+import { markdownStructure } from './markdownStructure'
 import { syntaxTree } from '@codemirror/language'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
@@ -116,7 +117,7 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
   const ranges: Range<Decoration>[] = []
   const defaults = state.facet(codeBlockPreferences)
   const overrides = state.field(codeDisplayOverrides)
-  syntaxTree(state).iterate({ enter(node) {
+  for (const node of markdownStructure(state).previews) {
     if (node.name === 'HTMLBlock') {
       const start = state.doc.lineAt(node.from).from
       const to = state.doc.lineAt(node.to).to
@@ -125,25 +126,25 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
       if (!editing && /^ {0,3}$/.test(state.sliceDoc(start, node.from))) {
         ranges.push(Decoration.replace({ block: true, widget: new MarkdownHtmlPreview(source, true, state.readOnly) }).range(start, to))
       }
-      return false
+      continue
     }
     if (node.name === 'Paragraph') {
       const raw = state.sliceDoc(node.from, node.to)
       const math = displayMath.exec(raw)
       if (!math || state.doc.lineAt(node.from).from !== node.from ||
-        state.selection.ranges.some(range => !state.readOnly && range.from <= node.to && range.to >= node.from)) return
+        state.selection.ranges.some(range => !state.readOnly && range.from <= node.to && range.to >= node.from)) continue
       ranges.push(Decoration.replace({ block: true, widget: new RenderedBlock(math[1], 'math', state.readOnly) }).range(node.from, node.to))
-      return false
+      continue
     }
-    if (node.name !== 'FencedCode' && node.name !== 'CodeBlock') return
+    if (node.name !== 'FencedCode' && node.name !== 'CodeBlock') continue
     const fenced = node.name === 'FencedCode'
-    const info = node.node.getChild('CodeInfo')
-    const closed = closedCodeFence(node.node)
+    const info = node.getChild('CodeInfo')
+    const closed = closedCodeFence(node)
     const last = state.doc.lineAt(node.to)
     const to = closed && !state.sliceDoc(node.to, last.to).trim() ? last.to : node.to
     const from = state.doc.lineAt(node.from)
     const prefix = state.sliceDoc(from.from, node.from)
-    const inList = node.node.parent?.name === 'ListItem'
+    const inList = node.parent?.name === 'ListItem'
     const columns = inList ? countColumn(prefix, state.tabSize) : 0
     const indent = columns ? `calc(var(--document-font-size, 16px) * ${columns / 2})` : ''
     const marker = inList ? prefix.trim().replace(/[-+*](?=\s|$)/g, '•') : ''
@@ -175,11 +176,11 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
           if (attributes.class || indent) ranges.push(Decoration.line({ attributes }).range(line.from))
         }
       }
-      return false
+      continue
     }
-    if (fenced && !closed) return false
-    const blocks = node.node.getChildren('CodeText')
-    const code = codeText(state, node.node, closed)
+    if (fenced && !closed) continue
+    const blocks = node.getChildren('CodeText')
+    const code = codeText(state, node, closed)
     const kind = diagramKind(language)
     if (kind && code.trim()) {
       const start = inList ? from.from : node.from
@@ -190,7 +191,7 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
       const codeStart = blocks[0]?.from ?? (closed && last.number === from.number + 1 ? from.to :
         state.doc.line(Math.min(from.number + 1, state.doc.lines)).from)
       const editAt = Math.min(Math.max(node.from + 1, codeStart), to - 1)
-      const languageRange = codeLanguageRange(node.node)
+      const languageRange = codeLanguageRange(node)
       const lineOffsets = code.split('\n').map((text, index) => {
         const source = state.doc.line(from.number + Number(fenced) + index)
         return (text && source.text.endsWith(text) ? source.to - text.length : source.from) - start
@@ -199,8 +200,7 @@ function previews(state: EditorState, atOpening: boolean): DecorationSet {
         quoteDepth: (prefix.match(/>/g) ?? []).length }, options, state.readOnly)
       ranges.push(Decoration.replace({ block: true, widget }).range(start, to))
     }
-    return false
-  } })
+  }
   return Decoration.set(ranges, true)
 }
 
@@ -209,10 +209,26 @@ export const renderedBlocks = StateField.define({
   update(value, transaction) {
     const { startState, state } = transaction
     const atOpening = value.atOpening || !!transaction.selection
-    return startState.readOnly !== state.readOnly || transaction.docChanged || transaction.selection ||
+    const changed = startState.readOnly !== state.readOnly || transaction.docChanged ||
       startState.facet(codeBlockPreferences) !== state.facet(codeBlockPreferences) ||
       startState.field(codeDisplayOverrides) !== state.field(codeDisplayOverrides) || syntaxTree(startState) !== syntaxTree(state)
-      ? { atOpening, ranges: previews(state, atOpening) } : value
+    if (!changed) {
+      if (!transaction.selection) return value
+      const blocks = markdownStructure(state).previews
+      const touches = (s: EditorState) => s.selection.ranges.some(range => {
+        const start = s.doc.lineAt(range.from).from
+        const end = s.doc.lineAt(range.to).to
+        let low = 0, high = blocks.length
+        while (low < high) {
+          const mid = (low + high) >>> 1
+          if (blocks[mid].to < start) low = mid + 1
+          else high = mid
+        }
+        return low < blocks.length && blocks[low].from <= end
+      })
+      if (state.readOnly || !touches(startState) && !touches(state)) return atOpening === value.atOpening ? value : { ...value, atOpening }
+    }
+    return { atOpening, ranges: previews(state, atOpening) }
   },
   provide: field => EditorView.decorations.from(field, value => value.ranges),
 })

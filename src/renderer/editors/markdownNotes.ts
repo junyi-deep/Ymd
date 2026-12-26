@@ -1,3 +1,4 @@
+import { markdownStructure } from './markdownStructure'
 import { isolateHistory } from '@codemirror/commands'
 import { codeLanguages } from './codeLanguages'
 import { markdown } from '@codemirror/lang-markdown'
@@ -46,8 +47,7 @@ const footnoteLabel = (source: string) => source.slice(2, -1).toLowerCase()
 function indexFootnotes(state: EditorState) {
   const definitions = new Map<string, Footnote>()
   const references: { from: number; label: string }[] = []
-  syntaxTree(state).iterate({ enter(node) {
-    if (node.name === 'Frontmatter') return false
+  for (const node of markdownStructure(state).notes) {
     if (node.name === 'FootnoteDefinition') {
       const source = state.sliceDoc(node.from, node.to)
       const marker = footnoteDefinition.exec(source)!
@@ -56,10 +56,10 @@ function indexFootnotes(state: EditorState) {
         from: node.from, to: node.to, contentFrom: node.from + marker[0].length,
         source: source.slice(marker[0].length).replace(/\n(?: {4}| {0,3}\t)/g, '\n'),
       })
-      return false
+      continue
     }
     if (node.name === 'FootnoteReference') references.push({ from: node.from, label: footnoteLabel(state.sliceDoc(node.from, node.to)) })
-  } })
+  }
   let nextNumber = 1
   for (const reference of references) {
     const note = definitions.get(reference.label)
@@ -173,8 +173,8 @@ function notesPreview(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = []
   const active = (from: number, to: number) => !state.readOnly &&
     state.selection.ranges.some(range => range.from <= to && range.to >= from)
-  const metadata = syntaxTree(state).topNode.getChild('Frontmatter')
-  if (metadata) {
+  const metadata = syntaxTree(state).topNode.firstChild
+  if (metadata?.name === 'Frontmatter') {
     const end = state.doc.lineAt(metadata.to - 1)
     if (!active(0, end.to)) {
       const content = state.sliceDoc(opening.length, end.from).replace(/\n$/, '')

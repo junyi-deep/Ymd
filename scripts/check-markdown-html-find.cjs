@@ -12,6 +12,7 @@ app.setPath('userData', profile)
 app.setPath('home', profile)
 writeFileSync(path.join(profile, 'preferences.json'), '{"autoCheckUpdates":false,"autoSave":false}')
 writeFileSync(path.join(documents, 'HTML.md'), [
+  '---', 'title: Table search', '---', '',
   'Inline <span style="color: red; background-color: gold; position: fixed" onclick="void 0">red <b>bold</b></span> and <a href="javascript:void(0)">text</a>.',
   '',
   '<details open>',

@@ -1,16 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Camera, ChevronDown, ClipboardList, CornerUpLeft, Crosshair, Download, Focus, FolderInput, GitBranch, GitFork, ImagePlus, ListTree, Map as MapIcon, Maximize, MessageSquare, Mic, Minus, Paperclip, Plus, Presentation, Redo2, Search, SlidersHorizontal, SquareFunction, Square, SquareCheck, Star, Sticker, StickyNote, Tag, Trash2, Undo2, X } from 'lucide-react'
-import MindMap from 'simple-mind-map'
-import AssociativeLine from 'simple-mind-map/src/plugins/AssociativeLine.js'
-import Drag from 'simple-mind-map/src/plugins/Drag.js'
-import Export from 'simple-mind-map/src/plugins/Export.js'
-import ExportPDF from 'simple-mind-map/src/plugins/ExportPDF.js'
-import KeyboardNavigation from 'simple-mind-map/src/plugins/KeyboardNavigation.js'
-import NodeImgAdjust from 'simple-mind-map/src/plugins/NodeImgAdjust.js'
-import OuterFrame from 'simple-mind-map/src/plugins/OuterFrame.js'
-import RainbowLines from 'simple-mind-map/src/plugins/RainbowLines.js'
-import SearchPlugin from 'simple-mind-map/src/plugins/Search.js'
-import Select from 'simple-mind-map/src/plugins/Select.js'
+import MindMap, { enablePdfExport } from './mapSdk'
 import type { DocumentViewPosition } from './viewPosition'
 import { PaneResize } from '../PaneResize'
 import type { CSSProperties } from 'react'
@@ -52,20 +42,6 @@ import { pitchTopicFromMap } from './pitchDeck'
 import { findBranch, installBranchView, setBranchDepth } from './mapBranchView'
 import { exportMapTree, mapExportTitle, type MapExportFormat } from './mapBranchExport'
 import { facetAt, highlightTopics, navigationTopics, taskStatusFacets, type Facet } from './mapNavigation'
-
-class MapAssociativeLine extends AssociativeLine {
-  protected checkOverlapNode(x: number, y: number) {
-    // The library queues overlap checks that can run after the line is completed or canceled.
-    if (this.isCreatingLine && this.creatingStartNode) super.checkOverlapNode(x, y)
-  }
-
-  cancelCreateLine() {
-    if (this.isCreatingLine) super.cancelCreateLine()
-  }
-}
-
-for (const plugin of [MapAssociativeLine, Drag, Export, ExportPDF, KeyboardNavigation, NodeImgAdjust, OuterFrame, RainbowLines, SearchPlugin, Select]) MindMap.usePlugin(plugin)
-MindMap.extendNodeDataNoStylePropList(['ymdMarker', 'ymdFloating', 'ymdTask', 'ymdTodo', 'ymdStructure', 'ymdAudio', 'ymdOriginalImageSize', 'ymdCallouts', 'ymdNumbering', 'ymdPitch', 'ymdEquation'])
 
 type MapNode = NonNullable<MindMap['renderer']['root']>
 type TopicField = '备注' | '标签'
@@ -1270,6 +1246,10 @@ function MapCanvas({ text, name, path, dark, platform, keyOverrides, remoteImage
     const callouts = calloutLayer.current
     try {
       map.renderer.textEdit.hideEditTextBox()
+      if (format === 'pdf') {
+        await enablePdfExport(map)
+        if (engine.current !== map) return
+      }
       const title = mapExportTitle(sheet?.title ?? mapTitle(name))
       if (uid || branchView.current?.uid) {
         const full = map.getData()
