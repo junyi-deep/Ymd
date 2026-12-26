@@ -1,201 +1,309 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#060609">
-  <meta name="description" content="Ymd 是本地 Markdown 与 Excalidraw 编辑器。用实时编辑、大纲和思维导图处理同一份 Markdown 文件。">
-  <meta property="og:title" content="Ymd · 本地 Markdown 编辑器">
-  <meta property="og:description" content="一份 Markdown，三种编辑方式">
-  <meta property="og:image" content="https://junyi-deep.github.io/Ymd/assets/markdown.webp">
-  <link rel="canonical" href="https://junyi-deep.github.io/Ymd/">
-  <link rel="icon" href="./assets/icon.png" type="image/png">
-  <script>
-    // 首屏前应用已保存的主题，默认暗色；支持 ?theme=dark|light 预览
-    (function () {
-      var t = 'dark'
-      try { t = localStorage.getItem('ymd-theme') || 'dark' } catch (e) {}
-      var m = location.search.match(/[?&]theme=(dark|light)/)
-      if (m) t = m[1]
-      if (t === 'dark') document.documentElement.dataset.theme = 'dark'
-    })()
-  </script>
-  <link rel="stylesheet" href="./style.css">
-  <script src="./site.js" defer></script>
-  <title>Ymd · 本地 Markdown 编辑器</title>
-</head>
-<body>
-  <a class="skip" href="#main">跳到正文</a>
-
-  <header class="site-header">
-    <nav class="nav" aria-label="网站导航">
-      <a class="brand" href="./" aria-label="Ymd 首页"><img src="./assets/icon.png" alt="" width="20" height="20">Ymd</a>
-      <div class="nav-right">
-        <div class="nav-links">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#f9f8f3" />
+    <meta
+      name="description"
+      content="Ymd 是一款本地 Markdown 编辑器。在正文、大纲和思维导图间切换，始终编辑同一份文件。支持 Mermaid、PlantUML 和 Excalidraw。"
+    />
+    <meta property="og:title" content="Ymd · 本地 Markdown 编辑器" />
+    <meta property="og:description" content="一份笔记，三种视角。在线试写 Markdown、大纲和思维导图。" />
+    <meta property="og:image" content="https://junyi-deep.github.io/Ymd/assets/markdown.webp" />
+    <link rel="canonical" href="https://junyi-deep.github.io/Ymd/" />
+    <link rel="icon" href="./assets/icon.png" />
+    <title>Ymd · 本地 Markdown 编辑器</title>
+    <script>
+      try {
+        const theme = new URLSearchParams(location.search).get('theme') || localStorage.getItem('ymd-theme')
+        if (theme === 'dark') document.documentElement.dataset.theme = theme
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./notebook.css" />
+    <script type="module" src="./site.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">跳到正文</a>
+    <header id="top">
+      <nav class="wrap" aria-label="网站导航">
+        <a href="./" class="brand" aria-label="Ymd 首页"
+          ><img src="./assets/icon.png" alt="" width="38" height="38" />Ymd</a
+        >
+        <div class="links" id="links">
           <a href="#editors">编辑体验</a>
-          <a href="#features">功能</a>
-          <a href="#download">下载</a>
-          <a href="https://github.com/junyi-deep/Ymd">GitHub</a>
+          <a href="#diagrams">图表与绘图</a>
+          <a href="#features">更多功能</a>
+          <a href="https://github.com/junyi-deep/Ymd" data-tip="在 GitHub 查看项目"
+            >GitHub <svg aria-hidden="true"><use href="./assets/icons.svg#ArrowUpRight" /></svg
+          ></a>
         </div>
-        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换到浅色模式" title="切换明暗主题">
-          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.6 8.6 0 0 1 9.8 3.6a8.6 8.6 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-    </nav>
-  </header>
-
-  <main id="main">
-    <!-- Hero -->
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <a class="release" href="https://github.com/junyi-deep/Ymd/releases/tag/v__YMD_VERSION__">Ymd __YMD_VERSION__ 正式版</a>
-        <h1 id="hero-title">一份 Markdown，<br>三种编辑方式</h1>
-        <p class="hero-sub">用实时编辑写作，用大纲理清层级，用思维导图展开结构<br class="desktop-break">在同一个本地工作区里，还能用 Excalidraw 绘图</p>
-        <div class="cta-row">
-          <a class="button" href="#download">下载正式版</a>
-          <a class="cta-link" href="#editors">查看编辑体验<span class="chevron" aria-hidden="true">›</span></a>
+        <div class="actions">
+          <button id="theme-toggle" class="icon" aria-label="切换到深色模式">
+            <svg aria-hidden="true"><use href="./assets/icons.svg#Moon" /></svg>
+            <svg aria-hidden="true"><use href="./assets/icons.svg#Sun" /></svg>
+          </button>
+          <a class="button small" href="#download" data-tip="选择 Mac 或 Windows 安装包"
+            >下载 Ymd <svg aria-hidden="true"><use href="./assets/icons.svg#Download" /></svg
+          ></a>
+          <button class="icon" id="menu" aria-controls="links" aria-expanded="false" aria-label="打开导航">
+            <svg aria-hidden="true"><use href="./assets/icons.svg#Menu" /></svg>
+            <svg aria-hidden="true"><use href="./assets/icons.svg#X" /></svg>
+          </button>
         </div>
-      </div>
-      <figure class="hero-figure">
-        <video src="./assets/hero.mp4" poster="./assets/hero-poster.jpg" width="1920" height="1080" autoplay muted loop playsinline preload="auto" aria-label="Ymd 品牌动画：一份 Markdown，三种编辑方式"></video>
-      </figure>
-    </section>
-
-    <!-- 本地优先 -->
-    <section class="band band-local" aria-labelledby="local-title">
-      <div class="band-copy reveal">
-        <h2 id="local-title">本地优先<br>隐私天生</h2>
-        <p>文档只保存在你的设备上，没有账号，没有同步等待<br class="desktop-break">打开目录就能开始工作</p>
-      </div>
-      <div class="pillars reveal">
-        <div>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <h3>自动保存</h3>
-          <p>写下的内容即时落盘，外部修改会同步提示，冲突时保留磁盘版本和内存草稿</p>
+      </nav>
+      <div id="progress"></div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="title">
+        <div class="scene" aria-hidden="true">
+          <div class="land">
+            <div class="sun"></div>
+            <img src="./assets/ridge.webp" class="layer back" alt="" fetchpriority="high" />
+            <img src="./assets/forest.webp" class="layer mid" alt="" />
+            <img src="./assets/pine.webp" class="layer front" alt="" />
+            <svg class="flight" viewBox="0 0 1600 940" preserveAspectRatio="none">
+              <path id="trail" d="M624 487 C719 472 869 388 796 349 C739 320 684 444 834 390 S950 323 1040 308" />
+              <g id="birds" fill="currentColor">
+                <path id="bird" d="M0 0q9 0 13 6Q19-2 30-3Q20 0 13 10Q8 3 0 0" />
+                <use href="#bird" x="52" y="-23" transform="scale(.8)" />
+                <use href="#bird" x="113" y="26" transform="scale(.58)" />
+              </g>
+            </svg>
+            <canvas id="plane" width="960" height="700"></canvas>
+          </div>
         </div>
-        <div>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.4 3 8.4 7 10 4-1.6 7-5.6 7-10V6l-7-3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <h3>崩溃恢复</h3>
-          <p>意外退出也不丢内容，下次启动时从草稿恢复，回到离开时的位置</p>
-        </div>
-        <div>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-          <h3>标准格式</h3>
-          <p>Markdown、.excalidraw 都是开放格式，思维导图支持导入导出 Xmind 工作簿</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Markdown · 实时编辑演示 -->
-    <section class="mode" id="editors" aria-labelledby="mode-markdown-title">
-      <div class="band-copy reveal">
-        <p class="eyebrow">Markdown</p>
-        <h2 id="mode-markdown-title">写作时实时排版</h2>
-        <p>使用标题目录、表格、公式和 Mermaid<br class="desktop-break">需要时切换源码，或从右键菜单插入内容</p>
-      </div>
-      <figure class="mode-figure" data-zoom>
-        <div class="demo-window" role="img" aria-label="演示：在同一份文档中逐字输入，标题、加粗和列表即时完成排版">
-          <div class="demo-titlebar"><i></i><i></i><i></i><span>产品笔记.md</span></div>
-          <div class="demo-body">
-            <div class="demo-editor">
-              <div class="demo-rendered" id="demo-rendered"></div>
+        <div class="wrap">
+          <div class="intro">
+            <a
+              class="release"
+              href="https://github.com/junyi-deep/Ymd/releases/tag/v__YMD_VERSION__"
+              data-tip="查看本版更新记录"
+              ><i></i>Ymd __YMD_VERSION__ 正式版
+              <svg aria-hidden="true"><use href="./assets/icons.svg#ChevronRight" /></svg
+            ></a>
+            <h1 id="title">一份笔记，<br />三种视角<span>。</span></h1>
+            <p>Ymd 是一款本地 Markdown 编辑器。<br />在正文、大纲和思维导图之间，随时切换。</p>
+            <div class="row">
+              <a class="button main-action" href="#download" data-tip="选择适合你电脑的版本"
+                ><svg aria-hidden="true"><use href="./assets/icons.svg#Download" /></svg> 免费下载</a
+              >
+              <a class="try" href="#editors" data-tip="在线试写同一份笔记"
+                >在线试写 <svg aria-hidden="true"><use href="./assets/icons.svg#ArrowRight" /></svg
+              ></a>
             </div>
           </div>
-          <div class="demo-statusbar" aria-hidden="true"><span>Markdown</span><span><i></i>实时排版</span></div>
         </div>
-      </figure>
-    </section>
+      </section>
 
-    <!-- 大纲 -->
-    <section class="mode" aria-labelledby="mode-outline-title">
-      <div class="band-copy reveal">
-        <p class="eyebrow">大纲</p>
-        <h2 id="mode-outline-title">把内容拆成可编辑的块</h2>
-        <p>用键盘缩进、移动和折叠块<br class="desktop-break">也可以聚焦一个分支单独整理</p>
-      </div>
-      <figure class="mode-figure" data-zoom>
-        <img src="./assets/outline.webp" width="1280" height="800" alt="列表显示为带折叠和缩进的大纲" loading="lazy">
-      </figure>
-    </section>
+      <section id="editors" class="story" aria-label="三种编辑视图在线试写">
+        <div class="stage">
+          <div class="workbench">
+            <div class="window" id="notebook">
+              <div class="topbar">
+                <span class="lamps" aria-hidden="true"><i></i><i></i><i></i></span>
+                <button
+                  class="icon"
+                  id="sidebar"
+                  aria-label="收起文档列表"
+                  aria-expanded="true"
+                  aria-controls="files"
+                >
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#PanelLeft" /></svg>
+                </button>
+                <span class="breadcrumb"
+                  ><span>我的文档</span
+                  ><svg aria-hidden="true"><use href="./assets/icons.svg#ChevronRight" /></svg>
+                  <b id="filename">山间手记.md</b></span
+                >
+                <div role="tablist" aria-label="编辑模式" class="modes">
+                  <button
+                    role="tab"
+                    aria-controls="page"
+                    aria-selected="true"
+                    id="markdown"
+                    data-tip="切换到 Markdown 编辑"
+                  >
+                    <svg aria-hidden="true"><use href="./assets/icons.svg#FileText" /></svg> Markdown
+                  </button>
+                  <button
+                    role="tab"
+                    aria-controls="page"
+                    aria-selected="false"
+                    id="outline"
+                    tabindex="-1"
+                    data-tip="在大纲里折叠和编辑分支"
+                  >
+                    <svg aria-hidden="true"><use href="./assets/icons.svg#ListTree" /></svg> 大纲
+                  </button>
+                  <button
+                    role="tab"
+                    aria-controls="page"
+                    aria-selected="false"
+                    id="map"
+                    tabindex="-1"
+                    data-tip="在思维导图里修改节点"
+                  >
+                    <svg aria-hidden="true"><use href="./assets/icons.svg#Network" /></svg> 思维导图
+                  </button>
+                </div>
+                <button class="icon" id="focus" aria-label="放大体验区">
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#Maximize2" /></svg>
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#Minimize2" /></svg>
+                </button>
+              </div>
+              <div class="workspace">
+                <div id="files" aria-label="示例文档">
+                  <strong>我的文档</strong>
+                  <div id="shelf"></div>
+                </div>
+                <div class="sheet" role="tabpanel" id="page" aria-labelledby="markdown"></div>
+              </div>
+              <div class="status">
+                <span id="hint">点击文字试写，切换视图查看变化</span>
+                <button id="reset" class="icon" aria-label="还原当前示例">
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#RotateCcw" /></svg>
+                </button>
+                <button id="save" data-tip="将当前笔记下载为 Markdown 文件">
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#FileDown" /></svg> <span>导出 .md</span>
+                </button>
+              </div>
+            </div>
+            <div class="caption">
+              <div class="steps" aria-hidden="true"><i></i><i></i><i></i></div>
+              <p id="step-label">直接写下文字，边写边看排版。</p>
+            </div>
+            <noscript
+              >请开启 JavaScript 试写笔记。<a href="./assets/markdown.webp">查看 Markdown 编辑界面</a></noscript
+            >
+          </div>
+        </div>
+      </section>
 
-    <!-- 思维导图 -->
-    <section class="mode" aria-labelledby="mode-map-title">
-      <div class="band-copy reveal">
-        <p class="eyebrow">思维导图</p>
-        <h2 id="mode-map-title">看清主题之间的关系</h2>
-        <p>同一份 Markdown 展开为分支结构<br class="desktop-break">支持导入和导出 Xmind 工作簿</p>
-      </div>
-      <figure class="mode-figure" data-zoom>
-        <img src="./assets/map.webp" width="1280" height="800" alt="同一份笔记在思维导图视图中显示为分支" loading="lazy">
-      </figure>
-    </section>
+      <section id="diagrams" class="wrap block" aria-labelledby="graph-title">
+        <div class="reveal">
+          <h2 id="graph-title">几行代码，画出一条路。</h2>
+          <p class="lead">在笔记里预览 Mermaid 和 PlantUML，或打开 Excalidraw 自由绘制。</p>
+        </div>
+        <div class="lab reveal">
+          <div class="switches" role="tablist" aria-label="图表演示">
+            <button role="tab" id="mermaid" aria-selected="true" aria-controls="visual">Mermaid</button>
+            <button role="tab" id="plantuml" aria-selected="false" aria-controls="visual" tabindex="-1">
+              PlantUML
+            </button>
+            <button role="tab" id="drawing" aria-selected="false" aria-controls="visual" tabindex="-1">
+              Excalidraw
+            </button>
+          </div>
+          <div class="visual" id="visual" role="tabpanel" aria-labelledby="mermaid">
+            <div class="code">
+              <div class="codehead">
+                <span>路线图.md</span
+                ><button class="icon" id="copy" aria-label="复制图表代码">
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#Copy" /></svg>
+                </button>
+              </div>
+              <pre id="snippet"></pre>
+            </div>
+            <div class="graph" id="graph"></div>
+            <div class="sketch" hidden>
+              <canvas aria-label="用鼠标或手指在这里试画"></canvas>
+              <div>
+                <span
+                  ><svg aria-hidden="true"><use href="./assets/icons.svg#Pencil" /></svg> 试着画一条山路</span
+                ><button id="erase" class="icon" aria-label="撤销上一笔">
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#Undo2" /></svg>
+                </button>
+                <button id="replay" class="icon" aria-label="重新绘制示例">
+                  <svg aria-hidden="true"><use href="./assets/icons.svg#RotateCcw" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-    <!-- Excalidraw -->
-    <section class="mode" aria-labelledby="mode-drawing-title">
-      <div class="band-copy reveal">
-        <p class="eyebrow">Excalidraw</p>
-        <h2 id="mode-drawing-title">在独立画布上画草图</h2>
-        <p>用图形、箭头、文字和图片组织想法<br class="desktop-break">保存为标准的 .excalidraw 文件</p>
-      </div>
-      <figure class="mode-figure" data-zoom>
-        <img src="./assets/drawing.webp" width="1280" height="800" alt="Ymd 中的 Excalidraw 画布与手绘流程草图" loading="lazy">
-      </figure>
-    </section>
-
-    <!-- 功能磁贴 -->
-    <section class="tiles-section" id="features" aria-labelledby="features-title">
-      <div class="band-copy reveal">
-        <p class="eyebrow">功能</p>
-        <h2 id="features-title">为日常工作台而生</h2>
-      </div>
-      <div class="tiles">
-        <div class="tile reveal">
-          <h3>从本机目录开始</h3>
-          <p>把常用文档放在「我的文档」，也可以直接打开本机目录和独立文件</p>
+      <section id="features" class="wrap block" aria-labelledby="features-title">
+        <div class="details reveal">
+          <h2 id="features-title">文件就在手边。</h2>
+          <p class="lead">直接打开你的文件夹，无需账号。</p>
+          <div id="chapters">
+            <details open name="chapter">
+              <summary data-tip="查看文件与工作区功能">
+                <svg aria-hidden="true"><use href="./assets/icons.svg#FolderOpen" /></svg> 本地工作区
+                <svg aria-hidden="true"><use href="./assets/icons.svg#Plus" /></svg>
+              </summary>
+              <p>打开单个文件，或把整个项目放进侧栏。用多个窗口对照编辑，全文搜索也能找到未保存的内容。</p>
+            </details>
+            <details name="chapter">
+              <summary data-tip="了解版本对比与回写">
+                <svg aria-hidden="true"><use href="./assets/icons.svg#GitCompareArrows" /></svg> Git 版本对比
+                <svg aria-hidden="true"><use href="./assets/icons.svg#Plus" /></svg>
+              </summary>
+              <p>打开仓库里的 Markdown 文件，从状态栏进入历史记录。并排比较修改，逐块应用到当前文档。</p>
+            </details>
+            <details name="chapter">
+              <summary data-tip="了解自动保存和草稿恢复">
+                <svg aria-hidden="true"><use href="./assets/icons.svg#History" /></svg> 草稿与恢复
+                <svg aria-hidden="true"><use href="./assets/icons.svg#Plus" /></svg>
+              </summary>
+              <p>编辑过程中自动保存。遇到外部修改时，先保留草稿和磁盘上的版本，再由你选择如何处理。</p>
+            </details>
+          </div>
         </div>
-        <div class="tile reveal">
-          <h3>在多个窗口里工作</h3>
-          <p>从文件菜单新建窗口，或用右键把文档打开到另一个窗口，对照写作</p>
+        <div class="portfolio reveal" aria-hidden="true">
+          <div class="folder">
+            <div class="folder-back"></div>
+            <div class="leaf last"></div>
+            <div class="leaf middle"></div>
+            <div class="leaf first"><div id="leaf-content"></div></div>
+            <div class="folder-front"><span>Ymd</span></div>
+          </div>
         </div>
-        <div class="tile reveal">
-          <h3>公式、图表与代码</h3>
-          <p>KaTeX 公式、Mermaid 图表、PlantUML 和高亮代码块，都在同一份文档里</p>
+      </section>
+      <section class="showcase wrap reveal" aria-label="查看应用截图">
+        <h2>走进 Ymd</h2>
+        <div id="gallery"></div>
+      </section>
+      <section id="download" aria-labelledby="download-title">
+        <div class="wrap reveal">
+          <h2 id="download-title">下一篇，从这里开始。</h2>
+          <p class="lead">
+            Ymd __YMD_VERSION__ · <a href="https://github.com/junyi-deep/Ymd/releases">查看全部版本</a>
+          </p>
+          <div class="row">
+            <a
+              class="button"
+              href="https://github.com/junyi-deep/Ymd/releases/download/v__YMD_VERSION__/Ymd-__YMD_VERSION__-mac-arm64.dmg"
+              data-tip="下载适用于 Apple 芯片的 DMG 安装包"
+              ><svg aria-hidden="true"><use href="./assets/icons.svg#Download" /></svg> macOS
+              <small>Apple 芯片</small></a
+            >
+            <a
+              class="button"
+              href="https://github.com/junyi-deep/Ymd/releases/download/v__YMD_VERSION__/Ymd-__YMD_VERSION__-win-x64.exe"
+              data-tip="下载 Windows x64 安装程序"
+              ><svg aria-hidden="true"><use href="./assets/icons.svg#Download" /></svg> Windows
+              <small>x64</small></a
+            >
+          </div>
         </div>
-        <div class="tile reveal">
-          <h3>两个平台，一致体验</h3>
-          <p>为 macOS Apple 芯片和 Windows x64 构建，界面与快捷键保持一致</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 下载 -->
-    <section id="download" class="download" aria-labelledby="download-title">
-      <div class="band-copy reveal">
-        <p class="eyebrow">下载</p>
-        <h2 id="download-title">现在就开始</h2>
-        <p>Ymd __YMD_VERSION__ 正式版，免费下载</p>
-        <div class="cta-row">
-          <a class="button" href="https://github.com/junyi-deep/Ymd/releases/download/v__YMD_VERSION__/Ymd-__YMD_VERSION__-mac-arm64.dmg">下载 macOS 版<span class="chevron" aria-hidden="true">›</span></a>
-          <a class="cta-link" href="https://github.com/junyi-deep/Ymd/releases/download/v__YMD_VERSION__/Ymd-__YMD_VERSION__-win-x64.exe">下载 Windows 版<span class="chevron" aria-hidden="true">›</span></a>
-        </div>
-        <p class="download-note">macOS · Apple 芯片 ／ Windows · x64 ／ <a class="cta-link" href="https://github.com/junyi-deep/Ymd/releases">查看全部版本<span class="chevron" aria-hidden="true">›</span></a></p>
-      </div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <div class="footer-inner">
-      <p class="footer-legal">Ymd 是面向 macOS 和 Windows 的本地 Markdown 与 Excalidraw 编辑器</p>
-      <div class="footer-bar">
-        <p>Copyright © 2026 Ymd. 保留所有权利</p>
-        <div class="footer-links">
-          <a href="https://github.com/junyi-deep/Ymd">GitHub</a>
-          <a href="https://github.com/junyi-deep/Ymd/releases">版本记录</a>
-          <a href="https://github.com/junyi-deep/Ymd/issues">问题反馈</a>
-        </div>
-      </div>
-    </div>
-  </footer>
-</body>
+      </section>
+    </main>
+    <footer class="wrap">
+      <span>© 2026 Ymd</span>
+      <a href="https://github.com/junyi-deep/Ymd">GitHub</a>
+      <a href="https://github.com/junyi-deep/Ymd/issues">问题反馈</a>
+      <a class="icon" href="#main" aria-label="回到顶部"
+        ><svg aria-hidden="true"><use href="./assets/icons.svg#ArrowUp" /></svg
+      ></a>
+    </footer>
+    <dialog id="viewer" aria-label="应用截图">
+      <img alt="" /><button class="icon" aria-label="关闭截图">
+        <svg aria-hidden="true"><use href="./assets/icons.svg#X" /></svg>
+      </button>
+    </dialog>
+    <span role="status" id="notice"></span>
+  </body>
 </html>

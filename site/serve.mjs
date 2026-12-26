@@ -5,8 +5,9 @@ import { join, extname, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
+const { version } = JSON.parse(await readFile(join(root, '..', 'package.json'), 'utf8'))
 const args = process.argv.slice(2)
-const flag = name => {
+const flag = (name) => {
   const index = args.indexOf(name)
   return index >= 0 ? args[index + 1] : undefined
 }
@@ -35,7 +36,7 @@ createServer(async (request, response) => {
     if (!file.startsWith(root)) throw new Error('forbidden')
     const body = await readFile(file)
     response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' })
-    response.end(body)
+    response.end(extname(file) === '.html' ? body.toString().replaceAll('__YMD_VERSION__', version) : body)
   } catch {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
     response.end('Not found')
