@@ -38,6 +38,9 @@ async function checkDrag(window) {
     await evaluate(button + '.click()')
     await waitFor(() => evaluate(`document.querySelector('.document-name')?.textContent === '${name}.md' &&
       Boolean(document.querySelector('.mermaid-content svg'))`), 'First diagram rendered')
+    // A cached diagram may mount before the scrollbar's first animation frame.
+    await waitFor(() => evaluate("document.querySelector('.markdown-scrollbar-thumb')?.getBoundingClientRect().height > 0"),
+      'Scrollbar measured after opening ' + name)
     await evaluate("document.querySelector('.markdown-scrollbar').focus({ preventScroll: true })")
   }
   await open('Drag')
