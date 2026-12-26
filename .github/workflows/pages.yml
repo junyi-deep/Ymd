@@ -9,8 +9,8 @@ on:
   workflow_run:
     workflows: [Release]
     types: [completed]
-  release:
-    types: [published]
+  # Pages permits deployments from main only. A manually published release
+  # uses workflow_dispatch on main instead of running against the tag.
   workflow_dispatch:
 
 permissions:
